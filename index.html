@@ -28,6 +28,9 @@
 <script>
 /*
  * CK Stock Check · LIVE SCAN page (hosted outside Apps Script so the camera can read barcodes live)
+ * v1.3 · 22 Nov 2026 · SEARCH_FIX: the last 6–12 digits of a barcode now find the item too
+ *   (before, only 1–5 digits or the full barcode worked). Applied here as the app opens —
+ *   nothing to change in Apps Script. window.__ckSearchFix === true when it is active.
  * v1.2 · 17 Nov 2026 · scanner fixes applied here (see SCAN_FIX below) — nothing to change in Apps Script
  *   1. no more small-box → full-screen jump when the camera opens (the picture fades in once it is full size)
  *   2. camera asked for once per opening of the app, not again on every SCAN (it stays ready for 5 min, paused)
@@ -74,6 +77,30 @@ var API = 'https://script.google.com/macros/s/AKfycbxnplLqOkkOMAgtFl-e8nDNPk-ci0
   window.google = { script: { run: runner(null, null), host: { close: function () {} } } };
   window.__ckLive = { call: call };
 
+  // ---------- SEARCH_FIX · 22 Nov 2026 · last 6–12 digits of a barcode.
+  // The app's own search reads 1–5 digits as "last digits" and 6+ digits as a full barcode only.
+  // This wraps it: when a 6–12 digit search finds nothing, look for barcodes that END in those digits
+  // (one match → the item; several → the usual "tap yours" list). Everything else is untouched.
+  // Applied to any version of the app (live scanner or not). Skipped safely if the line is not found.
+  var SEARCH_FIX = [
+    ['window.__ck = { lookup:', [
+      'var lookupBase_ = lookup_;',
+      '  lookup_ = function (idx, query) {',
+      '    var r = lookupBase_(idx, query);',
+      "    if (!r || r.state !== 'NOTFOUND' || !/^[0-9]{6,12}$/.test(String(r.query || ''))) return r;",
+      '    var q = String(r.query), skus = idx.skus, seen = {}, hits = [], i;',
+      "    for (i = 0; i < skus.length; i++) { var bc = String(skus[i][2]); if (!seen[bc] && ('0000000000000' + bc).slice(-q.length) === q) { seen[bc] = true; hits.push(i); } }",
+      '    if (hits.length === 1) return found_(idx, skus[hits[0]][0], skus[hits[0]][1], skus[hits[0]][2], q);',
+      "    if (hits.length > 1) return { state: 'AMBIG', query: q, suffix: q, count: hits.length, matches: hits.slice(0, 12).map(function (h) {",
+      '      var b = skus[h][2], n = 0; for (var j = 0; j < skus.length; j++) if (skus[j][2] === b) n += skus[j][4];',
+      '      return { barcode: b, style: skus[h][0], size: skus[h][1], qty: n }; }) };',
+      '    return r;',
+      '  };',
+      '  window.__ckSearchFix = true;',
+      '  window.__ck = { lookup:'
+    ].join('\n')]
+  ];
+
   // ---------- SCAN_FIX · 17 Nov 2026 · small edits to the v4 scanner, made as the app opens.
   // Each edit looks for an exact line of the scanner; if that line ever changes, the edit is skipped
   // and the scanner simply works as before (nothing breaks). window.__ckFix lists what was applied.
@@ -108,14 +135,16 @@ var API = 'https://script.google.com/macros/s/AKfycbxnplLqOkkOMAgtFl-e8nDNPk-ci0
     ['LV.starting = true;\n    var want', 'LV.starting = true; camTip();\n    var want'],
     ['LV.stream = s; LV.track = s.getVideoTracks()[0];', "LV.stream = s; LV.track = s.getVideoTracks()[0]; store('ck_cam_ok', '1'); hint('Point at the barcode — it reads by itself');"]
   ];
+  function swap(html, f) {                                             // one exact, unique replacement (or none)
+    var at = html.indexOf(f[0]);
+    if (at < 0 || html.indexOf(f[0], at + 1) >= 0) return null;
+    return html.slice(0, at) + f[1] + html.slice(at + f[0].length);
+  }
   function patch(html) {
+    SEARCH_FIX.forEach(function (f) { var h = swap(html, f); if (h) html = h; });   // any version of the app
     var done = [], orig = html;
-    if (html.indexOf('function liveAllowed') < 0) return html;          // not the live scanner: leave it alone
-    FIXES.forEach(function (f, i) {
-      var at = html.indexOf(f[0]);
-      if (at < 0 || html.indexOf(f[0], at + 1) >= 0) return;            // missing or not unique: skip this one
-      html = html.slice(0, at) + f[1] + html.slice(at + f[0].length); done.push(i);
-    });
+    if (html.indexOf('function liveAllowed') < 0) return html;          // not the live scanner: no scanner edits
+    FIXES.forEach(function (f, i) { var h = swap(html, f); if (h) { html = h; done.push(i); } });
     // A without its call (or the call without A) would break the scanner: only keep both or neither
     if ((done.indexOf(0) < 0) !== (done.indexOf(1) < 0)) return orig;    // (cannot happen with today's scanner)
     window.__ckFix = done;
