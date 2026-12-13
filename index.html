@@ -28,6 +28,7 @@
 <script>
 /*
  * CK Stock Check · LIVE SCAN page (hosted outside Apps Script so the camera can read barcodes live)
+ * v1.4 · 13 Dec 2026 · IST tab (ist.js + Ist.gs): every piece going to / coming from another store, one scan
  * v1.3 · 22 Nov 2026 · SEARCH_FIX: the last 6–12 digits of a barcode now find the item too
  *   (before, only 1–5 digits or the full barcode worked). Applied here as the app opens —
  *   nothing to change in Apps Script. window.__ckSearchFix === true when it is active.
@@ -140,7 +141,17 @@ var API = 'https://script.google.com/macros/s/AKfycbxnplLqOkkOMAgtFl-e8nDNPk-ci0
     if (at < 0 || html.indexOf(f[0], at + 1) >= 0) return null;
     return html.slice(0, at) + f[1] + html.slice(at + f[0].length);
   }
+  // ---------- IST_FIX · 13 Dec 2026 · the IST tab (ist.js). Two small hooks + the tab's script.
+  //   1. the PIN the team opened the app with, for the IST calls
+  //   2. a camera read goes to the IST tab while it is waiting for one (otherwise to the search, as always)
+  // If a line is not found, that hook is skipped: the app works exactly as before.
+  var IST_FIX = [
+    ['function forget(){', 'window.__ckPin = function(){ return pin; };\n  function forget(){'],
+    ['function deliver(code){', 'function deliver(code){ if (window.__istTake && window.__istTake(code)) return;']
+  ];
   function patch(html) {
+    IST_FIX.forEach(function (f) { var h = swap(html, f); if (h) html = h; });
+    html = html.replace(/<\/body>/i, '<script src="ist.js?v=1"><\/script></body>');
     SEARCH_FIX.forEach(function (f) { var h = swap(html, f); if (h) html = h; });   // any version of the app
     var done = [], orig = html;
     if (html.indexOf('function liveAllowed') < 0) return html;          // not the live scanner: no scanner edits
