@@ -672,18 +672,18 @@
     else if (!by) R.msg = 'Choose your name (Saving as).';
     else if (R.phone && String(R.phone).replace(/\D/g, '').length < 10) R.msg = 'Customer phone looks short — 10 digits, or leave it empty.';
     if (R.msg) { draw(); return; }
-    R.saving = true; draw();
     var my = R, sp = String(R.storePhone || '').replace(/\D/g, '').length >= 8 ? R.storePhone : '';
-    call('istRequest', [pin(), { id: R.id || '', store: BASK.store, pieces: BASK.items, by: by, them: R.them, customer: R.customer || '', phone: R.phone || '', mode: R.mode, storePhone: sp }]).then(function (r) {
-      if (R !== my) return;
-      R.saving = false;
-      if (!r || !r.ok) { R.msg = (r && (r.message || r.error)) || 'Not saved.'; draw(); load(true); return; }
-      keep(r.ticket); if (sp) S.phones[BASK.store] = sp.replace(/[^\d+]/g, '');
-      var n = BASK.items.length, st = BASK.store;
-      BASK = { store: '', items: [] }; R = null; saveBask();
+    var bk = BASK, n = BASK.items.length, st = BASK.store;
+    var args = [pin(), { id: R.id || '', store: st, pieces: bk.items, by: by, them: R.them, customer: R.customer || '', phone: R.phone || '', mode: R.mode, storePhone: sp }];
+    BASK = { store: '', items: [] }; R = null; saveBask();
+    flash({ text: 'Saving request to ' + st + '…' }); draw();
+    function back(msg) { if (!BASK.items.length && !D) { BASK = bk; R = my; my.saving = false; my.msg = msg; saveBask(); FLASH = null; draw(); } else flash({ bad: true, text: 'Request to ' + st + ' NOT saved: ' + msg }); }
+    call('istRequest', args).then(function (r) {
+      if (!r || !r.ok) { back((r && (r.message || r.error)) || 'Not saved.'); load(true); return; }
+      keep(r.ticket); if (sp) S.phones[st] = sp.replace(/[^\d+]/g, '');
       flash({ text: '✓ ' + r.id + ' · asked ' + st + ' for ' + n + ' pc' + (n > 1 ? 's' : '') + '. Now scan out the piece we send in return.', next: r.id });
-      draw(); load(true);
-    }, function (e) { if (R !== my) return; R.saving = false; R.msg = 'Not saved — ' + (e && e.message || e) + '. Checking the list before you try again…'; draw(); S.loading = false; load(true); });
+      if (!D) draw(); load(true);
+    }, function (e) { back('Not saved — ' + (e && e.message || e) + '. Try again.'); S.loading = false; load(true); });
   }
   function save() {
     D.msg = '';
@@ -697,23 +697,24 @@
     if (D.msg) { draw(); return; }
     var pc = priceCheck();
     if (pc && pc.bad && !D.sure) { D.sure = true; D.msg = 'Prices don’t match. Tap “Save anyway” only if you’ve checked it’s the right piece.'; draw(); return; }
-    D.saving = true; draw();
     var my = D, p = { dir: D.dir, id: D.id || '', n: D.n || '', store: D.store, type: D.type || (D.dir === 'IN' ? 'WE' : 'THEY'), style: D.style, barcode: D.code, size: D.size, mrp: rs(D.mrp) || '', desc: D.desc || '', by: D.by, them: String(D.them || '').trim(), force: !!D.force };
+    var dir = D.dir; D = null; WAIT = false;
+    flash({ text: 'Saving ' + dir + '…' }); draw();
     call('istScan', [pin(), p]).then(function (r) {
-      if (D !== my) return;
       if (!r || !r.ok) {
-        D.saving = false; D.msg = (r && (r.message || r.error)) || 'Not saved.';
-        if (r && r.dup) { D.force = true; D.msg += ' Tap “Save anyway” only if this is a second piece.'; }
-        draw(); load(true); return;
+        var m = (r && (r.message || r.error)) || 'Not saved.';
+        if (!D) { D = my; D.saving = false; D.msg = m; if (r && r.dup) { D.force = true; D.msg += ' Tap “Save anyway” only if this is a second piece.'; } FLASH = null; draw(); }
+        else flash({ bad: true, text: dir + ' NOT saved: ' + m });
+        load(true); return;
       }
-      var t = r.ticket, dir = D.dir; D = null; keep(t);
-      OPEN_ID = t.status === 'OPEN' && !waiting(t).length && outs(t).length && ins(t).length ? t.id : '';
-      var g = gap(t), m = missing(t);
-      flash({ bad: !!g, text: '✓ Saved ' + dir + ' · ' + t.id + (r.filled ? ' · asked piece arrived' : '') + (t.status === 'CLOSED' ? ' · CLOSED' : m.length ? ' · still needs: ' + m.join(', ') : '') + (g ? ' · ⚠ price differs' : '') + (r.filled && t.phone ? ' · tap the ticket → WhatsApp customer' : '') });
-      S.err = ''; draw(); load(true);
+      var t = r.ticket; keep(t);
+      if (!D) OPEN_ID = t.status === 'OPEN' && !waiting(t).length && outs(t).length && ins(t).length ? t.id : OPEN_ID;
+      var g = gap(t), mm = missing(t);
+      flash({ bad: !!g, text: '✓ Saved ' + dir + ' · ' + t.id + (r.filled ? ' · asked piece arrived' : '') + (t.status === 'CLOSED' ? ' · CLOSED' : mm.length ? ' · still needs: ' + mm.join(', ') : '') + (g ? ' · ⚠ price differs' : '') + (r.filled && t.phone ? ' · tap the ticket → WhatsApp customer' : '') });
+      S.err = ''; if (!D) draw(); load(true);
     }, function (e) {
-      if (D !== my) return;
-      D.saving = false; D.msg = 'Not saved — ' + (e && e.message || e) + '. Checking the list before you try again…'; draw();
+      var m = 'Not saved — ' + (e && e.message || e) + '. Try again.';
+      if (!D) { D = my; D.saving = false; D.msg = m; FLASH = null; draw(); } else flash({ bad: true, text: dir + ' NOT saved: ' + m });
       S.loading = false; load(true);
     });
   }
