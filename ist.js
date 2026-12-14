@@ -1,46 +1,35 @@
 /*
- * CK Stock Check · IST tab (inter-store transfers)   · ist.js · v1.4 · 13 Dec 2026
- * Added to the app by index.html as it opens. Talks to Ist.gs (v1.1) through the live-scan door (Api.gs).
- * One ticket = one piece OUT + one piece IN + HSR no. + HIV no. It closes only when all four are there.
- * The store search, Health and Transfers tabs are not touched.
+ * CK Stock Check · IST tab (inter-store transfers)   · ist.js · v2.0 · 14 Dec 2026
+ * Added to the app by index.html as it opens. Talks to Ist.gs v2.0 through the live-scan door (Api.gs).
+ * The store search, Health and Transfers tabs are not changed — v2 only ADDS to the search screen:
  *
- * v1.1 · TAB BAR FIX: the bottom tab bar hides while the keyboard is open (body.typing). The box in use is
- *   let go of before every redraw, and any tap / scroll / return to the app brings the tab bar back.
- *   Plus a "‹ Search" link at the top of IST as a way out.
- * v1.2 · "WHICH TICKET?" only when there is an open ticket with that store to attach to.
- *   PRICE CHECK: Out and In should be the same MRP — compared before saving; different → red warning and
- *   "Save anyway" (second tap). Tickets show both MRPs and a red PRICE ≠ tag when they differ.
- * v1.4 · liquid-glass look; store and your name are one pill each (list + "Type another store…");
- *   Edit link to correct style / size / MRP; bill numbers shown as SR / IV; the other store's staff name
- *   (received by / sent by) is required and saved — needs Ist.gs v1.2.
- * v1.3 · full check before going live
- *   · FIX: "Save bill numbers" always failed with "Choose your name." (the door passes at most 4 values;
- *     the bill call had 5). Now sent as one object — needs Ist.gs v1.1.
- *   · A piece NOT in our stock list (the usual case for a size coming IN) is looked up in Pan-India:
- *     style, size and description fill in by themselves; MRP comes from our list when we carry the style.
- *   · "Several items end in these digits" now shows the list to tap (before it said "not in our stock list").
- *   · Size and style are required. When an open ticket with that store is waiting for this piece, you must
- *     pick it or "New ticket instead" — no more half-tickets that never close by mistake.
- *   · Double scan guard: the same piece logged the same way in the last 30 min asks before saving again.
- *   · Bill numbers: labelled HSR = IN piece, HIV = OUT piece; the same number on another ticket asks first;
- *     what you typed is kept if saving fails or the list refreshes.
- *   · After a failed save the list is refreshed, so a save that did reach the sheet is never made twice.
- *   · Out today / In today no longer count cancelled tickets.
+ *   ASK → CALL → REQUEST → SCAN OUT → SCAN IN → BILL
+ *   1. Search a style. Under "Other stores" every store line has an ASK button. Tap it for each size you want
+ *      (any styles, one store per request). A bar appears: "Request · Banjara Hills · 2 pcs · Call · Next".
+ *   2. CALL the store from the bar (the number is saved the first time it is typed), confirm the piece is there.
+ *   3. NEXT → IST tab: who confirmed it, customer (optional), "Billed already" or "Exchange first" → Save request.
+ *      The ticket opens with the pieces WAITING.
+ *   4. Scan OUT the replacement you send. 5. Scan IN when their pieces arrive — the app finds the waiting piece
+ *      by itself. 6. Bill numbers: IV for OUT; SR for IN (or IV when the customer was already billed).
+ *   A ticket closes when nothing is waiting and both bill numbers are there.
+ *
+ * v2.0 · one ticket = many pieces (out and in) · Ask/Call/Request from Other stores · bill mode BILLED / EXCHANGE ·
+ *   store phone numbers · customer name/phone + WhatsApp when it arrives · open tickets grouped by store with
+ *   style, size and barcode · settings (our store, bill codes) from the sheet, nothing store-specific in this file.
+ * v1.x notes (tab bar fix, price check, Pan-India fill-in, double-scan guard, other store's staff) all kept.
  */
 (function () {
   if (window.__istLoaded) return; window.__istLoaded = true;
   var $ = function (id) { return document.getElementById(id); };
-  var ME_KEY = 'ck_ist_me', OLD_DAYS = 2;
-  var S = { t: [], staff: [], stores: [], at: 0, loading: false, err: '' };
-  var D = null;            // the piece being logged: { dir, code, style, size, mrp, desc, store, id, type, by, … }
-  var WAIT = false;        // waiting for a camera read for IST
-  var OPEN_ID = '';        // ticket opened for billing
-  var BV = {};             // bill numbers typed, per ticket: { hsr, hiv, msg, force }
-  var VIEW = false;
-  var FLASH = null;        // last save result shown at the top: { text, bad }
+  var ME_KEY = 'ck_ist_me', BASK_KEY = 'ck_ist_basket';
+  var S = { t: [], staff: [], stores: [], phones: {}, set: { store: 'our store', prefix: 'K07', sr: 'HSR', iv: 'HIV', late: 2, mode: 'BILLED' }, at: 0, loading: false, err: '' };
+  var D = null;            // piece being scanned: { dir, code, style, size, mrp, desc, store, id, n, type, by, them … }
+  var R = null;            // request being written (fields beside the basket): { them, customer, phone, storePhone, mode, id, msg, saving }
+  var BASK = readBask();   // { store, items:[{ style, size, barcode, mrp, desc }] } — kept on the phone
+  var WAIT = false, OPEN_ID = '', BV = {}, VIEW = false, FLASH = null, DROP = '';
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k) || ''; localStorage.setItem(k, v); } catch (e) { return ''; } }
+  function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k) || ''; if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { return ''; } }
   function pin() { try { if (window.__ckPin && window.__ckPin()) return window.__ckPin(); } catch (e) {} return ls('ck_stock_pin'); }
   function call(fn, args) {
     if (window.__ckLive && window.__ckLive.call) return window.__ckLive.call(fn, args).then(function (j) { return j.result; });
@@ -48,26 +37,56 @@
   }
   function day(ms) { var d = new Date(ms); return d.getDate() + ' ' + 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[d.getMonth()]; }
   function hm(ms) { var d = new Date(ms); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
-  function ageDays(t) { var a = Math.min.apply(null, [t.out && t.out.at, t.inn && t.inn.at, t.openedMs].filter(Boolean)); return Math.floor((Date.now() - a) / 864e5); }
-  function sameDay(ms) { if (!ms) return false; var a = new Date(ms), b = new Date(); return a.toDateString() === b.toDateString(); }
-  function missing(t) { var m = []; if (!t.out) m.push('Out piece'); if (!t.inn) m.push('In piece'); if (!t.hsr) m.push('HSR'); if (!t.hiv) m.push('HIV'); return m; }
+  function ageDays(t) { return Math.floor((Date.now() - (t.openedMs || Date.now())) / 864e5); }
+  function sameDay(ms) { return !!ms && new Date(ms).toDateString() === new Date().toDateString(); }
   function find(id) { for (var i = 0; i < S.t.length; i++) if (S.t[i].id === id) return S.t[i]; return null; }
   function idx() { try { return window.__ck && window.__ck.idx ? window.__ck.idx() : null; } catch (e) { return null; } }
-
-  // ---------- price helpers
   function rs(v) { var n = Number(String(v == null ? '' : v).replace(/[^\d.]/g, '')); return n > 0 ? Math.round(n) : 0; }
   function inr(n) { return '₹' + Number(n).toLocaleString('en-IN'); }
-  function gap(t) { var a = t.out && rs(t.out.mrp), b = t.inn && rs(t.inn.mrp); return a && b && a !== b ? { out: a, inn: b } : null; }
-  function priceCheck() {                                // the piece being logged vs the piece already on the chosen ticket
-    if (!D || !D.id) return null;
-    var t = find(D.id), o = t ? (t.out || t.inn) : null; if (!o) return null;
-    var mine = rs(D.mrp), theirs = rs(o.mrp), side = D.dir === 'OUT' ? 'IN' : 'OUT';
-    if (mine && theirs) return mine === theirs ? { ok: true, side: side, theirs: theirs } : { ok: false, side: side, mine: mine, theirs: theirs };
-    return { unknown: true, side: side, mine: mine, theirs: theirs };
-  }
-  function styleMrp(style) { var I = idx(), s = I && style ? I.styles[String(style).toUpperCase()] : null; return s && s.mrp ? rs(s.mrp) : 0; }
+  function tail(b) { b = String(b || ''); return b ? '…' + b.slice(-5) : ''; }
+  function norm(s) { return String(s || '').trim().toLowerCase(); }
+  function phoneOf(store) { var k, n = norm(store); for (k in S.phones) if (norm(k) === n) return S.phones[k]; return ''; }
+  function tel(p) { return 'tel:' + String(p || '').replace(/[^\d+]/g, ''); }
+  function wa(p) { var d = String(p || '').replace(/\D/g, ''); if (d.length === 10) d = '91' + d; return d; }
 
-  // ---------- keep the bottom tab bar reachable (v1.1)
+  // ---------- ticket helpers (v2: a ticket holds many pieces)
+  function live(t) { return (t.pieces || []).filter(function (p) { return p.state !== 'CANCELLED'; }); }
+  function outs(t) { return live(t).filter(function (p) { return p.dir === 'OUT'; }); }
+  function ins(t) { return live(t).filter(function (p) { return p.dir === 'IN'; }); }
+  function waiting(t) { return ins(t).filter(function (p) { return p.state === 'WAITING'; }); }
+  function inLabel(t) { return (t && t.mode === 'BILLED') ? 'IV' : 'SR'; }
+  function missing(t) {
+    var m = [], w = waiting(t).length;
+    if (!outs(t).length) m.push('Out piece');
+    if (!ins(t).filter(function (p) { return p.state === 'DONE'; }).length && !w) m.push('In piece');
+    if (w) m.push(w + ' waiting');
+    if (!t.outBill) m.push('IV (out)');
+    if (!t.inBill) m.push(inLabel(t) + ' (in)');
+    return m;
+  }
+  function totals(t, extra) {
+    var o = outs(t).slice(), i = ins(t).slice();
+    if (extra) (extra.dir === 'OUT' ? o : i).push(extra);
+    var sum = function (a) { return a.reduce(function (s, p) { return s + rs(p.mrp); }, 0); };
+    return { no: o.length, ni: i.length, out: sum(o), inn: sum(i), unknown: o.concat(i).some(function (p) { return !rs(p.mrp); }) };
+  }
+  function gap(t) { var x = totals(t); return x.no && x.ni && !x.unknown && (x.no === x.ni || !waiting(t).length) && x.out !== x.inn ? x : null; }   // only once both sides are complete
+
+  // ---------- basket (what we are asking another store for)
+  function readBask() { try { var b = JSON.parse(ls(BASK_KEY) || 'null'); if (b && b.store && b.items && b.items.length) return b; } catch (e) {} return { store: '', items: [] }; }
+  function saveBask() { ls(BASK_KEY, BASK.items.length ? JSON.stringify(BASK) : null); bar(); markAsks(); }
+  function inBask(store, style, size) { return norm(BASK.store) === norm(store) && BASK.items.some(function (x) { return x.style === style && x.size === size; }); }
+  function itemFor(style, size) {
+    var I = idx(), it = { style: style, size: size, barcode: '', mrp: '', desc: '' };
+    if (I) {
+      var s = I.styles[String(style).toUpperCase()];
+      if (s) { it.mrp = rs(s.mrp) || ''; it.desc = [s.desc, s.colour].filter(Boolean).join(' · '); }
+      for (var i = 0; i < I.skus.length; i++) if (I.skus[i][0] === style && String(I.skus[i][1]) === String(size)) { it.barcode = String(I.skus[i][2]); break; }
+    }
+    return it;
+  }
+
+  // ---------- keep the bottom tab bar reachable
   function typingBox() { var a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id !== 'cam'); }
   function barBack() { if (!typingBox()) document.body.classList.remove('typing'); }
   function letGo() { var a = document.activeElement, el = $('vIst'); if (a && el && el.contains(a) && a.blur) a.blur(); }
@@ -78,12 +97,11 @@
   document.addEventListener('visibilitychange', function () { if (!document.hidden) setTimeout(barBack, 300); });
   setInterval(function () { if (VIEW) barBack(); }, 1500);
 
-  // ---------- styles (the app's own look and colours)
+  // ---------- styles (the app's own colours; v1.4 liquid glass)
   var css = document.createElement('style');
   css.textContent =
-    // v1.4 · liquid glass: frosted cards over the app's ivory paper, pill controls, floating tab bar
     '#vIst{--gl:rgba(255,255,255,.58);--gl2:rgba(255,255,255,.78);--edge:rgba(255,255,255,.95);--hair:rgba(22,21,20,.08)}' +
-    '#vIst .glass{background:var(--gl);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);border-radius:24px;box-shadow:inset 0 1px 0 var(--edge),inset 0 0 0 .5px rgba(255,255,255,.6),0 10px 30px rgba(22,21,20,.07)}' +
+    '#vIst .glass,#istBar{background:var(--gl,rgba(255,255,255,.58));-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);border-radius:24px;box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 .5px rgba(255,255,255,.6),0 10px 30px rgba(22,21,20,.07)}' +
     '#vIst .back{display:inline-block;background:none;border:0;padding:0 0 8px;font:inherit;font-size:13px;color:var(--muted);cursor:pointer}' +
     '#vIst .hd{display:flex;justify-content:space-between;align-items:flex-end;margin:0 4px 14px}' +
     '#vIst .hd b{font-size:28px;font-weight:600;letter-spacing:-.03em;line-height:1}' +
@@ -111,6 +129,7 @@
     '#vIst .pick:after{content:"";flex:none;width:7px;height:7px;border-right:1.6px solid var(--muted);border-bottom:1.6px solid var(--muted);transform:rotate(45deg) translateY(-2px);margin-left:4px}' +
     '#vIst input.f{width:100%;box-sizing:border-box;height:46px;border:0;border-radius:16px;background:var(--gl2);box-shadow:inset 0 0 0 .5px var(--hair);padding:0 14px;font:inherit;font-size:16px;margin-top:8px;color:var(--ink)}' +
     '#vIst input.f:focus{outline:0;box-shadow:inset 0 0 0 1.5px var(--ink)}' +
+    '#vIst input.inl{margin:0;height:40px;border-radius:999px;text-align:right}' +
     '#vIst .q{font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:10px 0 8px}' +
     '#vIst .att{display:flex;justify-content:space-between;gap:10px;align-items:center;width:100%;text-align:left;border:0;border-radius:16px;padding:12px 14px;margin-top:6px;background:var(--gl2);box-shadow:inset 0 0 0 .5px var(--hair);font:inherit;font-size:14px;color:var(--ink);cursor:pointer}' +
     '#vIst .att.on{box-shadow:inset 0 0 0 2px var(--ink);font-weight:600}' +
@@ -118,38 +137,57 @@
     '#vIst .att .pr.bad{color:var(--bad)}' +
     '#vIst .newt{font-size:13px;color:var(--muted)}' +
     '#vIst .tog{display:flex;padding:3px;border-radius:999px;background:rgba(22,21,20,.05)}' +
-    '#vIst .tog button{border:0;background:none;font:inherit;font-size:13px;font-weight:500;padding:7px 14px;border-radius:999px;color:var(--muted);cursor:pointer}' +
+    '#vIst .tog button{border:0;background:none;font:inherit;font-size:13px;font-weight:500;padding:7px 12px;border-radius:999px;color:var(--muted);cursor:pointer;white-space:nowrap}' +
     '#vIst .tog button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}' +
     '#vIst .pchk{margin-top:12px;padding:11px 14px;border-radius:16px;font-size:13px;line-height:1.45}' +
     '#vIst .pchk.ok{background:var(--ok-bg);color:var(--ok)}' +
     '#vIst .pchk.bad{background:var(--bad-bg);color:var(--bad);font-weight:500}' +
     '#vIst .pchk.amb{background:var(--pot-bg);color:var(--pot)}' +
-    '#vIst .cta{display:block;width:100%;height:54px;border:0;border-radius:999px;background:var(--ink);color:#fff;font:inherit;font-size:15px;font-weight:600;margin-top:16px;cursor:pointer}' +
+    '#vIst .cta{display:block;width:100%;height:54px;border:0;border-radius:999px;background:var(--ink);color:#fff;font:inherit;font-size:15px;font-weight:600;margin-top:16px;cursor:pointer;text-align:center;line-height:54px;text-decoration:none}' +
     '#vIst .cta.warn{background:var(--bad)} #vIst .cta:active{transform:scale(.98)}' +
+    '#vIst .cta.call{background:var(--ok);margin-top:12px}' +
     '#vIst .ghost{display:block;width:100%;border:0;background:none;color:var(--muted);font:inherit;font-size:14px;font-weight:500;padding:12px 0 2px;cursor:pointer}' +
     '#vIst .err{margin-top:10px;padding:11px 14px;border-radius:16px;font-size:13px;background:var(--bad-bg);color:var(--bad)}' +
     '#vIst .okm{margin:0 0 12px;padding:11px 14px;border-radius:16px;font-size:13px;background:var(--ok-bg);color:var(--ok)}' +
     '#vIst .okm.bad{background:var(--bad-bg);color:var(--bad)}' +
+    '#vIst .okm button{display:block;margin-top:8px;border:0;border-radius:999px;background:var(--ink);color:#fff;font:inherit;font-size:13px;font-weight:600;padding:10px 16px;cursor:pointer}' +
     '#vIst .manual{display:flex;gap:8px}#vIst .manual input{flex:1}' +
-    '#vIst .manual button{flex:none;height:46px;margin-top:8px;border:0;border-radius:16px;padding:0 18px;background:var(--ink);color:#fff;font:inherit;font-size:13px;font-weight:600;cursor:pointer}' +
+    '#vIst .manual button,#vIst .manual a{flex:none;height:46px;margin-top:8px;border:0;border-radius:16px;padding:0 18px;background:var(--ink);color:#fff;font:inherit;font-size:13px;font-weight:600;cursor:pointer;line-height:46px;text-decoration:none}' +
+    '#vIst .manual a{background:var(--ok)}' +
     '#vIst .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}' +
     '#vIst .lab{font-size:11px;color:var(--muted);margin:2px 0 -4px 4px}' +
     '#vIst .sh{display:flex;justify-content:space-between;align-items:baseline;margin:24px 6px 10px}' +
     '#vIst .sh b{font-size:17px;font-weight:600;letter-spacing:-.01em} #vIst .sh span{font-size:12px;color:var(--muted)}' +
-    '#vIst .grp{font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:14px 8px 8px}' +
+    '#vIst .grp{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--ink);margin:16px 8px 8px}' +
+    '#vIst .grp a{font-size:12px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--ok);text-decoration:none}' +
     '#vIst .tk{padding:14px 16px;margin-bottom:8px}' +
     '#vIst .tk .h{display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer}' +
     '#vIst .tk .h b{font-size:15px;font-weight:600}' +
     '#vIst .tk.old .h b{color:var(--bad)}' +
     '#vIst .ln{font-size:13px;line-height:1.6;margin-top:6px}' +
+    '#vIst .pc{display:flex;gap:6px;align-items:baseline;font-size:13px;line-height:1.5;padding:3px 0}' +
+    '#vIst .pc i{font-style:normal;flex:none;width:16px;color:var(--muted)}' +
+    '#vIst .pc .x{flex:1;min-width:0} #vIst .pc span{color:var(--muted)}' +
+    '#vIst .pc .rm{flex:none;border:0;background:none;color:var(--muted);font:inherit;font-size:15px;padding:0 4px;cursor:pointer}' +
+    '#vIst .pc .rm.sure{color:var(--bad);font-size:12px;font-weight:600}' +
+    '#vIst .pc.wait .x b{color:var(--pot)}' +
     '#vIst .ln span{color:var(--muted)} #vIst .miss{color:var(--bad);font-weight:500}' +
     '#vIst .tag2{font-size:10.5px;font-weight:600;letter-spacing:.06em;border-radius:999px;padding:4px 9px;white-space:nowrap;background:var(--pot-bg);color:var(--pot)}' +
     '#vIst .tag2.red{background:var(--bad-bg);color:var(--bad)} #vIst .tag2.ok{background:var(--ok-bg);color:var(--ok)} #vIst .tag2.grey{background:rgba(22,21,20,.05);color:var(--muted)}' +
     '#vIst .bill{margin-top:12px;padding-top:12px;border-top:.5px solid var(--hair)}' +
-    '#vIst .links{text-align:center;padding-top:10px}' +
-    '#vIst .lnk{background:none;border:0;padding:6px 8px;font:inherit;font-size:13px;color:var(--muted);cursor:pointer}' +
-    '#vIst .lnk.red{color:var(--bad)} #vIst .lnk.ink{color:var(--ink);text-decoration:underline;text-underline-offset:3px}' +
+    '#vIst .links{text-align:center;padding-top:10px;display:flex;flex-wrap:wrap;justify-content:center}' +
+    '#vIst .lnk{background:none;border:0;padding:6px 8px;font:inherit;font-size:13px;color:var(--muted);cursor:pointer;text-decoration:none}' +
+    '#vIst .lnk.red{color:var(--bad)} #vIst .lnk.ink{color:var(--ink);text-decoration:underline;text-underline-offset:3px} #vIst .lnk.grn{color:var(--ok);font-weight:600}' +
     '#vIst details.dtl{margin-top:18px}' +
+    // Ask buttons on the search screen's "Other stores" lines
+    '.ist-ask{flex:none;margin-left:10px;border:0;border-radius:999px;background:var(--ink);color:#fff;font:inherit;font-size:11px;font-weight:600;letter-spacing:.06em;padding:6px 11px;cursor:pointer;touch-action:manipulation}' +
+    '.ist-ask.on{background:var(--ok)} .ist-ask.sw{background:var(--pot)}' +
+    // the request bar (above the tab bar, search screen only)
+    '#istBar{position:fixed;left:50%;transform:translateX(-50%);width:min(92%,440px);bottom:calc(84px + env(safe-area-inset-bottom));z-index:21;display:flex;align-items:center;gap:8px;padding:8px 8px 8px 16px;border-radius:999px;font-size:13px;color:var(--ink);box-sizing:border-box}' +
+    '#istBar.hide,body.typing #istBar{display:none}' +
+    '#istBar .t{flex:1;min-width:0;line-height:1.25} #istBar .t b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #istBar .t small{color:var(--muted)}' +
+    '#istBar a,#istBar button{flex:none;border:0;border-radius:999px;font:inherit;font-size:13px;font-weight:600;padding:11px 14px;cursor:pointer;text-decoration:none}' +
+    '#istBar a{background:var(--ok);color:#fff} #istBar button{background:var(--ink);color:#fff}' +
     // the app's bottom tab bar becomes a floating glass pill (all tabs)
     '.seg{left:50%!important;right:auto!important;transform:translateX(-50%);width:min(92%,440px);bottom:calc(12px + env(safe-area-inset-bottom))!important;padding:6px!important;border-radius:999px;background:rgba(255,255,255,.6)!important;-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 .5px rgba(255,255,255,.6),0 10px 30px rgba(22,21,20,.10)}' +
     '.seg button{border-radius:999px!important;padding:8px 4px 6px!important}' +
@@ -166,12 +204,12 @@
     seg.querySelector('div').appendChild(b);
     var sec = document.createElement('section'); sec.id = 'vIst'; sec.className = 'hide';
     var last = $('vTransfers') || $('vStyle'); last.parentNode.insertBefore(sec, last.nextSibling);
-    // the app's own tab code hides its three views and marks this button; this shows / hides ours
     seg.addEventListener('click', function (e) {
       var t = e.target.closest('button'); if (!t) return;
       VIEW = t.getAttribute('data-v') === 'vIst';
       sec.classList.toggle('hide', !VIEW);
-      if (!VIEW) { WAIT = false; return; }              // a camera read on another tab is never taken by IST
+      bar();
+      if (!VIEW) { WAIT = false; return; }
       ['vStyle', 'vHealth', 'vTransfers'].forEach(function (id) { var x = $(id); if (x) x.classList.add('hide'); });
       Array.prototype.forEach.call(seg.querySelectorAll('button'), function (x) { x.classList.toggle('on', x === t); });
       draw(); load();
@@ -179,71 +217,141 @@
     sec.addEventListener('click', onClick);
     sec.addEventListener('input', onInput);
     sec.addEventListener('change', onChange);
+    // request bar
+    var rb = document.createElement('div'); rb.id = 'istBar'; rb.className = 'hide'; document.body.appendChild(rb);
+    rb.addEventListener('click', function (e) {
+      var a = e.target.closest('[data-b]'); if (!a) return;
+      if (a.getAttribute('data-b') === 'next') goIst();
+    });
+    // Ask buttons on "Other stores"
+    document.addEventListener('click', onAsk, true);
+    try { new MutationObserver(function () { if (!mount.q) { mount.q = true; requestAnimationFrame(function () { mount.q = false; markAsks(); }); } }).observe($('out') || document.body, { childList: true, subtree: true }); } catch (e) {}
+    markAsks(); bar();
+    if (!S.at) load(true);                               // phone numbers + open tickets for the Ask / Call flow
     return true;
   }
   var tries = 0; (function wait() { if (!mount() && tries++ < 100) setTimeout(wait, 150); })();
+  function goIst() { var sb = document.querySelector('#seg [data-v=vIst]'); if (sb && !VIEW) sb.click(); else draw(); try { window.scrollTo(0, 0); } catch (e) {} }
 
   // ---------- data
   function load(quiet) {
-    var p = pin(); if (!p) { S.err = 'Open Stock Check with the store PIN first.'; draw(); return; }
-    if (S.loading) return; S.loading = true; if (!quiet) draw();
+    var p = pin(); if (!p) { S.err = 'Open Stock Check with the store PIN first.'; if (VIEW) draw(); return; }
+    if (S.loading) return; S.loading = true; if (!quiet && VIEW) draw();
     call('istList', [p]).then(function (r) {
       S.loading = false;
-      if (!r || !r.ok) { S.err = (r && (r.message || r.error)) || 'No answer'; if (/unknown call/i.test(S.err)) S.err = 'The IST backend is not switched on yet (Ist.gs + new deployment version).'; draw(); return; }
-      S.err = ''; S.t = r.tickets || []; S.staff = r.staff || []; S.stores = r.stores || []; S.at = Date.now(); draw();
+      if (!r || !r.ok) { S.err = (r && (r.message || r.error)) || 'No answer'; if (/unknown call/i.test(S.err)) S.err = 'The IST backend is not switched on yet (Ist.gs + new deployment version).'; if (VIEW) draw(); return; }
+      if (r.v !== 2) { S.err = 'The sheet still runs IST v1 — paste Ist.gs v2.0 and deploy a new version.'; }
+      else S.err = '';
+      S.t = r.tickets || []; S.staff = r.staff || []; S.stores = r.stores || []; S.phones = r.phones || {}; if (r.settings) S.set = r.settings; S.at = Date.now();
+      if (VIEW) draw(); bar();
     }, function (e) {
-      S.loading = false; S.err = /unknown call/i.test(String(e && e.message)) ? 'The IST backend is not switched on yet (Ist.gs + new deployment version).' : 'Could not reach the sheet: ' + (e && e.message || e); draw();
+      S.loading = false; S.err = /unknown call/i.test(String(e && e.message)) ? 'The IST backend is not switched on yet (Ist.gs + new deployment version).' : 'Could not reach the sheet: ' + (e && e.message || e); if (VIEW) draw();
     });
   }
-  setInterval(function () { if (VIEW && !document.hidden && !D && !typingBox() && Date.now() - S.at > 60000) load(true); }, 30000);
+  setInterval(function () { if (VIEW && !document.hidden && !D && !R && !typingBox() && Date.now() - S.at > 60000) load(true); }, 30000);
 
-  // ---------- scanning: the app's own camera; its read comes here while WAIT is on
-  window.__istTake = function (code) {
-    if (!WAIT || !VIEW) return false;
-    WAIT = false; take(code); return true;
-  };
+  // =====================================================================================
+  // ASK on the search screen: one button per store line under "Other stores"
+  // =====================================================================================
+  function lineInfo(pl) {
+    var prow = pl.closest('.prow'), host = pl.closest('#pan, #panfind'); if (!prow || !host) return null;
+    var sz = prow.querySelector('.psz'), pn = pl.querySelector('.pn'); if (!sz || !pn) return null;
+    var store = ''; for (var i = 0; i < pn.childNodes.length; i++) if (pn.childNodes[i].nodeType === 3) store += pn.childNodes[i].nodeValue;
+    store = store.trim();
+    var sb = host.id === 'pan' ? document.querySelector('#out .ptl b') : host.querySelector('.proj b');
+    var style = sb ? sb.textContent.trim().toUpperCase() : '';
+    var q = pl.querySelector('.pq');
+    return store && style ? { store: store, style: style, size: sz.textContent.trim().toUpperCase(), qty: q ? parseInt(q.textContent, 10) || 0 : 0 } : null;
+  }
+  function markAsks() {
+    var out = $('out'); if (!out) return;
+    Array.prototype.forEach.call(out.querySelectorAll('#pan .pl, #panfind .pl'), function (pl) {
+      var x = lineInfo(pl); if (!x) return;
+      var b = pl.querySelector('.ist-ask');
+      if (!b) { b = document.createElement('button'); b.type = 'button'; b.className = 'ist-ask'; pl.appendChild(b); }
+      var on = inBask(x.store, x.style, x.size), sw = b.getAttribute('data-sw') === '1';
+      var cls = 'ist-ask' + (on ? ' on' : sw ? ' sw' : ''), txt = on ? '✓ Asked' : sw ? 'New request?' : 'Ask';
+      if (b.className !== cls) b.className = cls;          // only real changes: the observer must not loop
+      if (b.textContent !== txt) b.textContent = txt;
+    });
+  }
+  function onAsk(e) {
+    var b = e.target.closest && e.target.closest('.ist-ask'); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    var x = lineInfo(b.closest('.pl')); if (!x) return;
+    if (inBask(x.store, x.style, x.size)) {
+      BASK.items = BASK.items.filter(function (i) { return !(i.style === x.style && i.size === x.size); });
+      if (!BASK.items.length) BASK.store = '';
+    } else if (BASK.items.length && norm(BASK.store) !== norm(x.store) && b.getAttribute('data-sw') !== '1') {
+      Array.prototype.forEach.call(document.querySelectorAll('.ist-ask[data-sw]'), function (o) { o.removeAttribute('data-sw'); });
+      b.setAttribute('data-sw', '1');                    // one store per request: second tap starts a new one
+      markAsks(); bar('Asking ' + BASK.store + ' already — tap again to start a new request with ' + x.store + '.'); return;
+    } else {
+      if (norm(BASK.store) !== norm(x.store)) { BASK = { store: x.store, items: [] }; R = null; }
+      BASK.items.push(itemFor(x.style, x.size));
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('.ist-ask[data-sw]'), function (o) { o.removeAttribute('data-sw'); });
+    saveBask();
+  }
+  function bar(note) {
+    var el = $('istBar'); if (!el) return;
+    if (VIEW || !BASK.items.length) { el.className = 'hide'; return; }
+    var ph = phoneOf(BASK.store), n = BASK.items.length;
+    el.className = '';
+    el.innerHTML = '<div class="t"><b>Request · ' + esc(BASK.store) + '</b><small>' + (note ? esc(note) : n + ' pc' + (n > 1 ? 's' : '') + ' · ' + esc(BASK.items.map(function (i) { return i.size; }).join(', '))) + '</small></div>' +
+      (ph ? '<a href="' + esc(tel(ph)) + '">Call</a>' : '') + '<button type="button" data-b="next">Next ›</button>';
+  }
+
+  // =====================================================================================
+  // scanning: the app's own camera; its read comes here while WAIT is on
+  // =====================================================================================
+  window.__istTake = function (code) { if (!WAIT || !VIEW) return false; WAIT = false; take(code); return true; };
   function openCam() { var l = document.querySelector('label[for=cam]'); if (l) { WAIT = true; l.click(); } else WAIT = false; }
-  function scan(dir) { D = { dir: dir, by: ls(ME_KEY), id: null }; draw(); openCam(); draw(); }
-  function want() { return D && D.dir === 'OUT' ? 'out' : 'inn'; }
-  function cands() { var w = want(); return D && D.store ? S.t.filter(function (t) { return t.status === 'OPEN' && t.store === D.store && !t[w]; }) : []; }
+  function scan(dir, id) { var t = id ? find(id) : null; D = { dir: dir, by: ls(ME_KEY), id: t ? t.id : null, store: t ? t.store : '' }; R = null; draw(); openCam(); draw(); }
+  function cands() { return D && D.store ? S.t.filter(function (t) { return t.status === 'OPEN' && norm(t.store) === norm(D.store); }) : []; }
+  function waitMatch(t) {                                // the waiting piece of ticket t that this scan is
+    if (!D || D.dir !== 'IN') return null;
+    var w = waiting(t);
+    return w.filter(function (p) { return D.code && p.barcode && p.barcode === D.code; })[0] ||
+      w.filter(function (p) { return D.style && p.style === D.style && p.size === D.size; })[0] || null;
+  }
+  function autoAttach() {
+    if (!D || D.id || !D.style) return;
+    if (D.dir === 'IN') {                                // a piece we asked for: find its ticket by itself
+      var hits = [];
+      S.t.forEach(function (t) { if (t.status === 'OPEN' && (!D.store || norm(t.store) === norm(D.store))) { var p = waitMatch(t); if (p) hits.push([t, p]); } });
+      if (hits.length === 1) { D.id = hits[0][0].id; D.store = hits[0][0].store; D.n = hits[0][1].n; D.auto = true; }
+    }
+  }
   function take(code) {
     code = String(code || '').trim(); if (!code) return;
     if (!D) D = { dir: 'OUT', by: ls(ME_KEY), id: null };
     if (D.id === undefined) D.id = null;
     D.code = code; D.style = ''; D.size = ''; D.mrp = ''; D.desc = ''; D.found = false; D.pan = false; D.amb = null; D.looking = false;
-    D.sure = false; D.force = false; D.msg = '';
+    D.sure = false; D.force = false; D.msg = ''; D.n = D.n || '';
     var r = null;
     try { r = window.__ck && window.__ck.lookup ? window.__ck.lookup(code) : null; } catch (e) {}
     if (r && r.state === 'FOUND' && r.item) {
       D.found = true; D.style = r.item.style || ''; D.size = r.scannedSize || ''; D.mrp = rs(r.item.mrp) || ''; D.desc = [r.item.desc, r.item.colour].filter(Boolean).join(' · '); D.code = r.barcode || code;
     } else if (r && r.state === 'AMBIG' && r.matches && r.matches.length) {
       D.amb = r.matches.map(function (m) { return { barcode: m.barcode, style: m.style, size: m.size }; });
-    } else if (/^\d{6,}$/.test(code)) {
-      panLook(code);                                    // not in our list: ask Pan-India what it is
-    }
-    // a ticket of the same style waiting for this direction: offer it first
-    if (!D.id && D.style) {
-      var w = want(), same = S.t.filter(function (t) { var o = t.out || t.inn; return t.status === 'OPEN' && !t[w] && o && o.style === D.style && (!D.store || t.store === D.store); });
-      if (same.length === 1) { D.id = same[0].id; D.store = same[0].store; }
-    }
+    } else if (/^\d{6,}$/.test(code)) panLook(code);
+    autoAttach(); pickWaiting();
     if ($('vIst')) { var sb = document.querySelector('#seg [data-v=vIst]'); if (sb && !VIEW) sb.click(); }
     draw();
   }
+  function pickWaiting() { if (D && D.id && D.dir === 'IN' && !D.n) { var t = find(D.id), p = t && waitMatch(t); if (p) D.n = p.n; } }
   function panLook(code) {
     var p = pin(); if (!p) return;
-    D.looking = true;
-    var my = D;
+    D.looking = true; var my = D;
     call('panFind', [p, code]).then(function (r) {
-      if (D !== my || D.code !== code) return;          // moved on
+      if (D !== my || D.code !== code) return;
       D.looking = false;
       if (r && r.ok && r.item) {
         D.style = String(r.item.style || '').toUpperCase(); D.size = String(r.scannedSize || '').toUpperCase(); D.pan = true;
         D.desc = [r.item.desc, r.item.colour].filter(Boolean).join(' · ');
-        if (!rs(D.mrp)) D.mrp = styleMrp(D.style) || '';
-        if (!D.id && D.style) {
-          var w = want(), same = S.t.filter(function (t) { var o = t.out || t.inn; return t.status === 'OPEN' && !t[w] && o && o.style === D.style && (!D.store || t.store === D.store); });
-          if (same.length === 1) { D.id = same[0].id; D.store = same[0].store; }
-        }
+        if (!rs(D.mrp)) { var I = idx(), s = I && I.styles[D.style]; D.mrp = s ? rs(s.mrp) || '' : ''; }
+        autoAttach(); pickWaiting();
       } else if (r && r.ok && r.matches && r.matches.length > 1) {
         D.amb = r.matches.map(function (m) { return { barcode: m.barcode, style: m.style, size: m.size, pan: true }; });
       }
@@ -251,70 +359,117 @@
     }, function () { if (D === my) { D.looking = false; draw(); } });
   }
 
-  // ---------- drawing
+  // =====================================================================================
+  // drawing
+  // =====================================================================================
   function draw() {
     var el = $('vIst'); if (!el) return;
-    letGo();                                            // never redraw under an open keyboard
+    letGo();
     var h = '<button class="back" type="button" data-a="home">‹ Search</button>';
     h += '<div class="hd"><b>IST</b><span>' + (S.loading ? '<span class="spin"></span>' : S.at ? 'Inter-store · updated ' + hm(S.at) : 'Inter-store') + '</span></div>';
     if (S.err) h += '<div class="err" style="margin:0 0 12px">' + esc(S.err) + '</div>';
-    var live = S.t.filter(function (t) { return t.status !== 'CANCELLED'; });
     var open = S.t.filter(function (t) { return t.status === 'OPEN'; });
-    var old = open.filter(function (t) { return ageDays(t) >= OLD_DAYS; });
-    var outT = live.filter(function (t) { return t.out && sameDay(t.out.at); }).length, inT = live.filter(function (t) { return t.inn && sameDay(t.inn.at); }).length;
-    h += '<div class="glass stats"><div><b>' + outT + '</b><small>Out today</small></div><div><b>' + inT + '</b><small>In today</small></div><div class="' + (old.length ? 'red' : '') + '"><b>' + open.length + '</b><small>Open' + (old.length ? ' · ' + old.length + ' late' : '') + '</small></div></div>';
+    var old = open.filter(function (t) { return ageDays(t) >= (S.set.late || 2); });
+    var all = []; S.t.forEach(function (t) { if (t.status !== 'CANCELLED') live(t).forEach(function (p) { if (p.state === 'DONE') all.push(p); }); });
+    var outT = all.filter(function (p) { return p.dir === 'OUT' && sameDay(p.at); }).length, inT = all.filter(function (p) { return p.dir === 'IN' && sameDay(p.at); }).length;
+    var waitN = open.reduce(function (a, t) { return a + waiting(t).length; }, 0);
+    h += '<div class="glass stats"><div><b>' + outT + '</b><small>Out today</small></div><div><b>' + inT + '</b><small>In today</small></div><div><b>' + waitN + '</b><small>Waiting</small></div><div class="' + (old.length ? 'red' : '') + '"><b>' + open.length + '</b><small>Open' + (old.length ? ' · ' + old.length + ' late' : '') + '</small></div></div>';
     h += '<div class="glass seg2"><button type="button" class="' + (D && D.dir === 'OUT' ? 'on' : '') + '" data-a="scan" data-dir="OUT">↑ Scan out</button><button type="button" class="' + (D && D.dir === 'IN' ? 'on' : '') + '" data-a="scan" data-dir="IN">↓ Scan in</button></div>';
-    if (FLASH) h += '<div class="okm' + (FLASH.bad ? ' bad' : '') + '">' + esc(FLASH.text) + '</div>';
+    if (FLASH) h += '<div class="okm' + (FLASH.bad ? ' bad' : '') + '">' + esc(FLASH.text) + (FLASH.next ? '<button type="button" data-a="addp" data-id="' + esc(FLASH.next) + '" data-dir="OUT">↑ Scan out our piece for ' + esc(FLASH.next) + '</button>' : '') + '</div>';
     if (D) h += draft();
-    else if (!open.length) h += '<div class="note" style="margin:0 6px">OUT = a piece leaving our store. IN = a piece arriving. Scan before handing over / after receiving.</div>';
+    else if (BASK.items.length) h += request();
+    else if (!open.length) h += '<div class="note" style="margin:0 6px">To ask another store for a size: Search → Other stores → <b>Ask</b>. OUT = a piece leaving our store · IN = a piece arriving.</div>';
     if (open.length) {
-      h += '<div class="sh"><b>Open</b><span>Tap to add SR / IV</span></div>';
+      h += '<div class="sh"><b>Open</b><span>Tap a ticket for bills, call, WhatsApp</span></div>';
       var by = {}; open.forEach(function (t) { (by[t.store] = by[t.store] || []).push(t); });
       Object.keys(by).sort().forEach(function (st) {
-        h += '<div class="grp">' + esc(st) + ' · ' + by[st].length + '</div>';
+        var ph = phoneOf(st);
+        h += '<div class="grp"><span>' + esc(st) + ' · ' + by[st].length + '</span>' + (ph ? '<a href="' + esc(tel(ph)) + '">Call</a>' : '') + '</div>';
         by[st].sort(function (a, b) { return ageDays(b) - ageDays(a); }).forEach(function (t) { h += tk(t); });
       });
-    } else if (S.at && !S.err) h += '<div class="empty">No open tickets — all transfers are closed. ✓</div>';
+    } else if (S.at && !S.err && !D && !BASK.items.length) h += '<div class="empty">No open tickets — all transfers are closed. ✓</div>';
     var closed = S.t.filter(function (t) { return t.status !== 'OPEN'; }).sort(function (a, b) { return b.closedMs - a.closedMs; });
     if (closed.length) h += '<details class="dtl"><summary>Closed · last 7 days <span>' + closed.length + '</span></summary>' + closed.map(tk).join('') + '</details>';
-    h += '<div class="foot">A ticket closes only with: Out scan · In scan · SR no. · IV no. Out and In should be the same MRP. Full log: Google Sheet → tab “IST Log”.</div>';
+    h += '<div class="foot">A ticket closes when nothing is waiting, at least one piece went out and one came in, and both bill numbers are in: IV for OUT; SR for IN (IV when the customer was billed already). Full register: Google Sheet → “IST Tickets” and “IST Pieces”. Keep the paper register too.</div>';
     el.innerHTML = h;
     setTimeout(barBack, 350);
   }
-  function piece(p, dir) {
-    if (!p) return '';
-    return '<b>' + esc(p.style || p.barcode) + '</b> · ' + esc(p.size || '?') + (rs(p.mrp) ? ' · ' + inr(rs(p.mrp)) : '') +
-      ' <span>· ' + esc(p.by) + ' ' + day(p.at) + ' ' + hm(p.at) + (p.who ? (dir === 'OUT' ? ' → ' : ' ← ') + esc(p.who) : '') + '</span>';
+  function pline(p, t, open) {
+    var w = p.state === 'WAITING';
+    var who = w ? (p.reqBy ? '<span> · asked by ' + esc(p.reqBy) + (p.reqAt ? ' ' + day(p.reqAt) : '') + '</span>' : '')
+      : '<span> · ' + esc(p.by) + (p.at ? ' ' + day(p.at) + ' ' + hm(p.at) : '') + (p.who ? (p.dir === 'OUT' ? ' → ' : ' ← ') + esc(p.who) : '') + '</span>';
+    var key = t.id + '#' + p.n;
+    return '<div class="pc' + (w ? ' wait' : '') + '"><i>' + (p.dir === 'OUT' ? '↑' : '↓') + '</i><div class="x">' + (w ? '<b>waiting</b> · ' : '') + '<b>' + esc(p.style || p.barcode) + '</b> · ' + esc(p.size || '?') +
+      (p.barcode ? ' <span>' + esc(tail(p.barcode)) + '</span>' : '') + (rs(p.mrp) ? ' · ' + inr(rs(p.mrp)) : '') + who + '</div>' +
+      (open ? '<button class="rm' + (DROP === key ? ' sure' : '') + '" data-a="drop" data-id="' + esc(t.id) + '" data-n="' + p.n + '">' + (DROP === key ? 'Remove?' : '×') + '</button>' : '') + '</div>';
   }
   function tk(t) {
-    var openT = t.status === 'OPEN', a = ageDays(t), miss = missing(t), g = gap(t);
-    var tag = t.status === 'CLOSED' ? '<span class="tag2 ok">CLOSED</span>' : t.status === 'CANCELLED' ? '<span class="tag2 grey">CANCELLED</span>' : a >= OLD_DAYS ? '<span class="tag2 red">' + a + ' DAYS</span>' : '<span class="tag2">OPEN</span>';
+    var openT = t.status === 'OPEN', a = ageDays(t), g = gap(t), exp = openT && OPEN_ID === t.id;
+    var tag = t.status === 'CLOSED' ? '<span class="tag2 ok">CLOSED</span>' : t.status === 'CANCELLED' ? '<span class="tag2 grey">CANCELLED</span>' : a >= (S.set.late || 2) ? '<span class="tag2 red">' + a + ' DAYS</span>' : '<span class="tag2">OPEN</span>';
     if (g && t.status !== 'CANCELLED') tag = '<span class="tag2 red">PRICE ≠</span> ' + tag;
-    var h = '<div class="glass tk' + (openT && a >= OLD_DAYS ? ' old' : '') + '"><div class="h" data-a="tk" data-id="' + esc(t.id) + '"><b>' + esc(t.id) + (openT ? ' · ' + esc(t.type) : ' · ' + esc(t.store)) + '</b><span>' + tag + '</span></div>';
-    h += '<div class="ln">↑ Out &nbsp;' + (t.out ? piece(t.out, 'OUT') : '<span class="miss">waiting</span>') + '<br>↓ In &nbsp;&nbsp;&nbsp;' + (t.inn ? piece(t.inn, 'IN') : '<span class="miss">waiting</span>') +
-      '<br>SR ' + (t.hsr ? esc(t.hsr) : '<span class="miss">—</span>') + ' &nbsp;·&nbsp; IV ' + (t.hiv ? esc(t.hiv) : '<span class="miss">—</span>') + '</div>';
-    if (g) h += '<div class="ln miss">⚠ Price differs: Out ' + inr(g.out) + ' · In ' + inr(g.inn) + ' (' + inr(Math.abs(g.out - g.inn)) + ' gap) — check with ' + esc(t.store) + ' before billing.</div>';
-    if (openT && OPEN_ID === t.id) {
-      var bv = BV[t.id] || {};
-      h += '<div class="bill"><div class="two"><div class="lab">SR · IN piece</div><div class="lab">IV · OUT piece</div></div>' +
-        '<div class="two"><input class="f" id="ist-hsr" inputmode="numeric" placeholder="e.g. 306" value="' + esc(bv.hsr != null ? bv.hsr : t.hsr) + '"><input class="f" id="ist-hiv" inputmode="numeric" placeholder="e.g. 4626" value="' + esc(bv.hiv != null ? bv.hiv : t.hiv) + '"></div>' +
-        '<div class="meta" style="margin:8px 4px 0">Digits only — the full K07HSR / K07HIV number is saved.</div>' +
+    var h = '<div class="glass tk' + (openT && a >= (S.set.late || 2) ? ' old' : '') + '"><div class="h" data-a="tk" data-id="' + esc(t.id) + '"><b>' + esc(t.id) + ' · ' + (openT ? esc(t.type === 'They requested' ? 'They asked' : 'We asked') : esc(t.store)) + '</b><span>' + tag + '</span></div>';
+    var ps = live(t).sort(function (x, y) { return (x.dir === y.dir ? 0 : x.dir === 'OUT' ? -1 : 1) || x.n - y.n; });
+    h += '<div class="ln">' + (ps.length ? ps.map(function (p) { return pline(p, t, exp); }).join('') : '<span class="miss">No pieces yet</span>') + '</div>';
+    if (t.customer || t.phone) h += '<div class="ln"><span>Customer</span> ' + esc(t.customer || '') + (t.phone ? ' · ' + esc(t.phone) : '') + '</div>';
+    h += '<div class="ln"><span>' + (t.mode === 'BILLED' ? 'Billed already' : 'Exchange first') + ' ·</span> IV out ' + (t.outBill ? esc(t.outBill) : '<span class="miss">—</span>') + ' &nbsp;·&nbsp; ' + inLabel(t) + ' in ' + (t.inBill ? esc(t.inBill) : '<span class="miss">—</span>') + '</div>';
+    if (g) h += '<div class="ln miss">⚠ Price differs: out ' + inr(g.out) + ' · in ' + inr(g.inn) + ' (' + inr(Math.abs(g.out - g.inn)) + ' gap) — check with ' + esc(t.store) + ' before billing.</div>';
+    if (exp) {
+      var bv = BV[t.id] || {}, mode = bv.mode || t.mode, ph = phoneOf(t.store), arrived = ins(t).some(function (p) { return p.state === 'DONE'; });
+      h += '<div class="bill"><div class="row first"><label>Customer bill</label><span class="tog"><button type="button" data-a="bmode" data-id="' + esc(t.id) + '" data-v="BILLED" class="' + (mode === 'BILLED' ? 'on' : '') + '">Billed already</button><button type="button" data-a="bmode" data-id="' + esc(t.id) + '" data-v="EXCHANGE" class="' + (mode === 'EXCHANGE' ? 'on' : '') + '">Exchange first</button></span></div>' +
+        '<div class="two"><div class="lab">IV · OUT piece' + (outs(t).length > 1 ? 's' : '') + '</div><div class="lab">' + (mode === 'BILLED' ? 'IV' : 'SR') + ' · IN piece' + (ins(t).length > 1 ? 's' : '') + '</div></div>' +
+        '<div class="two"><input class="f" id="ist-out" inputmode="numeric" placeholder="e.g. 4626" value="' + esc(bv.out != null ? bv.out : t.outBill) + '"><input class="f" id="ist-in" inputmode="numeric" placeholder="e.g. 306" value="' + esc(bv.inn != null ? bv.inn : (mode === t.mode ? t.inBill : '')) + '"></div>' +
+        '<div class="meta" style="margin:8px 4px 0">Digits are enough — the full ' + esc(S.set.prefix + S.set.iv) + ' / ' + esc(S.set.prefix + (mode === 'BILLED' ? S.set.iv : S.set.sr)) + ' number is saved.</div>' +
         '<div class="row first">' + me() + '</div>' +
         '<button class="cta' + (bv.force ? ' warn' : '') + '" data-a="bill" data-id="' + esc(t.id) + '">' + (bv.force ? 'Save anyway' : 'Save bill numbers') + '</button>' +
         (bv.msg ? '<div class="err">' + esc(bv.msg) + '</div>' : '') +
-        '<div class="links">' + (!t.out || !t.inn ? '<button class="lnk ink" data-a="addp" data-id="' + esc(t.id) + '" data-dir="' + (t.out ? 'IN' : 'OUT') + '">Scan the ' + (t.out ? 'IN' : 'OUT') + ' piece</button>' : '') +
-        '<button class="lnk" data-a="wa" data-id="' + esc(t.id) + '">WhatsApp reminder</button>' +
+        '<div class="links"><button class="lnk ink" data-a="addp" data-id="' + esc(t.id) + '" data-dir="OUT">↑ Scan out a piece</button><button class="lnk ink" data-a="addp" data-id="' + esc(t.id) + '" data-dir="IN">↓ Scan in a piece</button></div>' +
+        '<div class="links">' + (ph ? '<a class="lnk grn" href="' + esc(tel(ph)) + '">Call ' + esc(t.store) + '</a>' : '') +
+        '<button class="lnk" data-a="wa" data-id="' + esc(t.id) + '">WhatsApp store</button>' +
+        (t.phone ? '<button class="lnk' + (arrived ? ' grn' : '') + '" data-a="wac" data-id="' + esc(t.id) + '">WhatsApp customer</button>' : '') +
         '<button class="lnk red" data-a="cancel" data-id="' + esc(t.id) + '">Cancel ticket</button></div></div>';
-    } else if (openT) h += '<div class="ln miss">Missing: ' + miss.join(' · ').replace('HSR', 'SR').replace('HIV', 'IV') + '</div>';
+    } else if (openT) h += '<div class="ln miss">Missing: ' + missing(t).join(' · ') + '</div>';
     return h + '</div>';
   }
-  function me() {                                        // "Saving as" — one pill with the staff list
-    var cur = (D && D.by) || ls(ME_KEY);
+  function me(cur) {
+    cur = cur || (D && D.by) || ls(ME_KEY);
     return '<label>Saving as</label><span class="pick' + (cur ? '' : ' empty') + '"><span>' + esc(cur || 'Your name') + '</span><select data-c="me" aria-label="Your name"><option value=""' + (cur ? '' : ' selected') + ' disabled>Your name</option>' +
       S.staff.map(function (n) { return '<option' + (n === cur ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select></span>';
   }
+  function namesAt(store) { var n = {}; S.t.forEach(function (t) { if (norm(t.store) === norm(store)) { String(t.them || '').split(' · ').forEach(function (x) { if (x.trim()) n[x.trim()] = 1; }); live(t).forEach(function (p) { if (p.who) n[p.who] = 1; }); } }); return Object.keys(n); }
+  function themRow(label, val, store) {
+    return '<div class="row"><label>' + label + '</label><span style="flex:1;max-width:62%"><input class="f inl" id="ist-them" list="ist-names" placeholder="Their staff name" autocapitalize="words" value="' + esc(val || '') + '"></span></div>' +
+      '<datalist id="ist-names">' + namesAt(store).map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>';
+  }
+
+  // ---------- the request card (from Ask on the search screen)
+  function request() {
+    R = R || { mode: S.set.mode || 'BILLED', id: '' };
+    var ph = phoneOf(BASK.store), open = S.t.filter(function (t) { return t.status === 'OPEN' && norm(t.store) === norm(BASK.store); });
+    var h = '<div class="glass card"><div class="kick">Request from another store</div><div class="it">' + esc(BASK.store) + '</div>';
+    h += '<div class="meta">' + BASK.items.length + ' piece' + (BASK.items.length > 1 ? 's' : '') + ' — call first and check each one is physically there.</div>';
+    if (ph) h += '<a class="cta call" href="' + esc(tel(ph)) + '">Call ' + esc(BASK.store) + ' · ' + esc(ph) + '</a>';
+    else h += '<div class="manual"><input class="f" id="ist-sphone" inputmode="tel" placeholder="Store phone (saved for next time)" value="' + esc(R.storePhone || '') + '">' + (R.storePhone ? '<a href="' + esc(tel(R.storePhone)) + '" data-a="callnew">Call</a>' : '') + '</div>';
+    h += '<div class="q">Asking for</div>';
+    BASK.items.forEach(function (i, k) {
+      h += '<div class="pc"><i>↓</i><div class="x"><b>' + esc(i.style) + '</b> · ' + esc(i.size) + (i.barcode ? ' <span>' + esc(tail(i.barcode)) + '</span>' : '') + (rs(i.mrp) ? ' · ' + inr(rs(i.mrp)) : '') + (i.desc ? '<span> · ' + esc(i.desc) + '</span>' : '') + '</div><button class="rm" data-a="unask" data-v="' + k + '">×</button></div>';
+    });
+    h += '<div class="meta" style="margin:4px 0 0 22px">More sizes or styles from ' + esc(BASK.store) + '? <button class="edit" data-a="home">Search → Ask</button></div>';
+    h += themRow('Confirmed by', R.them, BASK.store);
+    h += '<div class="row"><label>Customer bill</label><span class="tog"><button type="button" data-a="rmode" data-v="BILLED" class="' + (R.mode === 'BILLED' ? 'on' : '') + '">Billed already</button><button type="button" data-a="rmode" data-v="EXCHANGE" class="' + (R.mode === 'EXCHANGE' ? 'on' : '') + '">Exchange first</button></span></div>';
+    h += '<div class="two"><input class="f" id="ist-cust" placeholder="Customer name" autocapitalize="words" value="' + esc(R.customer || '') + '"><input class="f" id="ist-cph" inputmode="tel" placeholder="Customer phone" value="' + esc(R.phone || '') + '"></div>';
+    if (open.length) {
+      h += '<div class="q">Ticket</div><button class="att' + (!R.id ? ' on' : '') + '" data-a="rid" data-v=""><span>New ticket</span></button>';
+      open.forEach(function (t) { h += '<button class="att' + (R.id === t.id ? ' on' : '') + '" data-a="rid" data-v="' + esc(t.id) + '"><span>Add to ' + esc(t.id) + ' · ' + live(t).length + ' pcs so far</span><span class="pr">' + day(t.openedMs) + '</span></button>'; });
+    }
+    h += '<div class="row">' + me(R.by) + '</div>';
+    h += '<button class="cta" data-a="rsave"' + (R.saving ? ' disabled' : '') + '>' + (R.saving ? '<span class="spin"></span>Saving' : 'Save request · ' + BASK.items.length + ' pc' + (BASK.items.length > 1 ? 's' : '')) + '</button>' +
+      (R.msg ? '<div class="err">' + esc(R.msg) + '</div>' : '') + '<button class="ghost" data-a="rclear">Clear request</button></div>';
+    return h;
+  }
+
+  // ---------- the scan card
   function draft() {
-    var h = '<div class="glass card"><div class="kick">' + (D.dir === 'OUT' ? 'Leaving our store' : 'Arriving at our store') + '</div>';
+    var h = '<div class="glass card"><div class="kick">' + (D.dir === 'OUT' ? 'Leaving our store' : 'Arriving at our store') + (D.id ? ' · ' + esc(D.id) : '') + '</div>';
     if (!D.code) {
       h += '<div class="meta" style="margin-top:8px">' + (WAIT ? 'Scanning… if nothing comes, type the barcode:' : 'Scan, or type the barcode:') + '</div>' +
         '<div class="manual"><input class="f" id="ist-code" inputmode="numeric" placeholder="Full barcode or last 5"><button data-a="code">OK</button></div>' +
@@ -324,56 +479,72 @@
     if (D.amb) {
       h += '<div class="meta" style="margin-top:8px">' + D.amb.length + ' items match ' + esc(D.code) + ' — tap the one in your hand:</div>';
       D.amb.forEach(function (m) { h += '<button class="att" data-a="amb" data-v="' + esc(m.barcode) + '">' + esc(m.style) + ' · size ' + esc(m.size) + '<span class="pr">' + esc(m.barcode) + '</span></button>'; });
-      h += '<button class="cta" data-a="rescan">Scan again</button><button class="ghost" data-a="x">Cancel</button></div>';
-      return h;
+      return h + '<button class="cta" data-a="rescan">Scan again</button><button class="ghost" data-a="x">Cancel</button></div>';
     }
-    var known = D.found || D.pan, open = D.edit || !known || !D.size || !D.style;
+    var known = D.found || D.pan, editing = D.edit || !known || !D.size || !D.style;
     var sub = D.found ? (D.desc || '') + (rs(D.mrp) ? ' · ' + inr(rs(D.mrp)) : '')
       : D.pan ? (D.desc ? D.desc + ' · ' : '') + 'from Pan-India' + (rs(D.mrp) ? ' · ' + inr(rs(D.mrp)) : '')
       : D.looking ? 'Not in our stock list — checking Pan-India…' : 'Not in our stock list · ' + D.code;
-    h += '<div class="it">' + esc(D.style || D.code) + (D.size ? ' · ' + esc(D.size) : '') + '</div><div class="meta">' + (D.looking ? '<span class="spin"></span>' : '') + esc(sub) +
-      (open ? '' : '<button class="edit" data-a="edit">Edit</button>') + '</div>';
-    if (open) h += '<div class="two"><input class="f" id="ist-style" placeholder="Style code" autocapitalize="characters" value="' + esc(D.style) + '"><input class="f" id="ist-size" placeholder="Size" autocapitalize="characters" value="' + esc(D.size) + '"></div>' +
+    h += '<div class="it">' + esc(D.style || D.code) + (D.size ? ' · ' + esc(D.size) : '') + '</div><div class="meta">' + (D.looking ? '<span class="spin"></span>' : '') + esc(sub) + (editing ? '' : '<button class="edit" data-a="edit">Edit</button>') + '</div>';
+    if (D.auto) h += '<div class="pchk ok">✓ This is the piece we asked ' + esc(D.store) + ' for · ' + esc(D.id) + '</div>';
+    if (editing) h += '<div class="two"><input class="f" id="ist-style" placeholder="Style code" autocapitalize="characters" value="' + esc(D.style) + '"><input class="f" id="ist-size" placeholder="Size" autocapitalize="characters" value="' + esc(D.size) + '"></div>' +
       '<input class="f" id="ist-mrp" inputmode="numeric" placeholder="MRP on the tag (e.g. 7999)" value="' + esc(rs(D.mrp) || '') + '">';
-    // store: one pill with the list, last option = type a store
     h += '<div class="row first"><label>Store</label><span class="pick' + (D.store || D.other ? '' : ' empty') + '"><span>' + esc(D.other ? (D.store || 'Typed store') : (D.store || 'Choose')) + '</span><select data-c="store" aria-label="Store"><option value=""' + (D.store || D.other ? '' : ' selected') + ' disabled>Choose</option>' +
       S.stores.map(function (s) { return '<option' + (s === D.store && !D.other ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') +
       '<option value="__type"' + (D.other ? ' selected' : '') + '>Type another store…</option></select></span></div>';
     if (D.other) h += '<input class="f" id="ist-store" placeholder="Store name" value="' + esc(D.store || '') + '" style="margin:-4px 0 8px">';
-    // the person at the other store
-    var names = {}; S.t.forEach(function (t) { if (t.store === D.store) [t.out, t.inn].forEach(function (p) { if (p && p.who) names[p.who] = 1; }); });
-    h += '<div class="row"><label>' + (D.dir === 'OUT' ? 'Received by' : 'Sent by') + '</label><span style="flex:1;max-width:62%"><input class="f" id="ist-them" list="ist-names" placeholder="Their staff name" autocapitalize="words" value="' + esc(D.them || '') + '" style="margin:0;height:40px;border-radius:999px;text-align:right"></span></div>' +
-      '<datalist id="ist-names">' + Object.keys(names).map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>';
+    h += themRow(D.dir === 'OUT' ? 'Received by' : 'Sent by', D.them, D.store);
     h += '<div class="row">' + me() + '</div>';
     if (D.store || D.other) {
-      var cand = D.other ? [] : cands(), mine = rs(D.mrp);
+      var cand = D.other ? [] : cands();
       if (cand.length) {
         h += '<div class="q">Which ticket' + (D.id === null ? ' <span style="color:var(--bad)">· pick one</span>' : '') + '</div>';
         cand.forEach(function (t) {
-          var o = t.out || t.inn, p = o ? rs(o.mrp) : 0;
-          h += '<button class="att' + (D.id === t.id ? ' on' : '') + '" data-a="att" data-v="' + esc(t.id) + '"><span>' + esc(t.id) + ' · ' + (o ? (t.out ? 'our ' : 'their ') + esc(o.style) + ' ' + esc(o.size) + (t.out ? ' went out ' : ' came in ') + day(o.at) : esc(t.type)) + '</span>' +
-            (p ? '<span class="pr' + (mine && mine !== p ? ' bad' : '') + '">' + inr(p) + (mine && mine !== p ? ' ≠' : '') + '</span>' : '') + '</button>';
+          var wm = waitMatch(t), w = waiting(t);
+          h += '<button class="att' + (D.id === t.id ? ' on' : '') + '" data-a="att" data-v="' + esc(t.id) + '"><span>' + esc(t.id) + ' · ' + live(t).length + ' pcs' + (w.length ? ' · waiting ' + esc(w.map(function (p) { return p.size; }).join(', ')) : '') + '</span>' +
+            (wm ? '<span class="pr" style="color:var(--ok)">✓ asked</span>' : '<span class="pr">' + day(t.openedMs) + '</span>') + '</button>';
         });
         h += '<button class="att' + (D.id === '' ? ' on' : '') + '" data-a="att" data-v=""><span>New ticket instead</span></button>';
-      } else h += '<div class="row"><span class="newt">New ticket' + (D.other ? '' : ' — nothing open with ' + esc(D.store) + ' is waiting for this') + '</span></div>';
+      } else h += '<div class="row"><span class="newt">New ticket' + (D.other ? '' : ' — nothing open with ' + esc(D.store)) + '</span></div>';
+      var t0 = D.id ? find(D.id) : null;
+      if (t0 && D.dir === 'IN' && waiting(t0).length) {
+        h += '<div class="q">Which piece arrived</div>';
+        waiting(t0).forEach(function (p) { h += '<button class="att' + (String(D.n) === String(p.n) ? ' on' : '') + '" data-a="wp" data-v="' + p.n + '"><span>' + esc(p.style) + ' · ' + esc(p.size) + (p.barcode ? ' · ' + esc(tail(p.barcode)) : '') + '</span>' + (rs(p.mrp) ? '<span class="pr">' + inr(rs(p.mrp)) + '</span>' : '') + '</button>'; });
+        h += '<button class="att' + (!D.n ? ' on' : '') + '" data-a="wp" data-v=""><span>A different piece (not asked for)</span></button>';
+      }
       if (!D.id) {
         var ty = D.type || (D.dir === 'IN' ? 'WE' : 'THEY');
         h += '<div class="row"><label>Who asked</label><span class="tog"><button type="button" class="' + (ty === 'WE' ? 'on' : '') + '" data-a="type" data-v="WE">We</button><button type="button" class="' + (ty === 'THEY' ? 'on' : '') + '" data-a="type" data-v="THEY">They</button></span></div>';
       }
     }
-    var pc = priceCheck(), bad = pc && pc.ok === false;
-    if (pc) {
-      if (pc.ok) h += '<div class="pchk ok">✓ Same price as the ' + pc.side + ' piece · ' + inr(pc.theirs) + '</div>';
-      else if (bad) h += '<div class="pchk bad">⚠ Price doesn’t match. This piece ' + inr(pc.mine) + ', the ' + pc.side + ' piece ' + inr(pc.theirs) + ' (' + inr(Math.abs(pc.mine - pc.theirs)) + ' gap). Check it’s the right piece.</div>';
-      else h += '<div class="pchk amb">Price not known for ' + (pc.mine ? 'the ' + pc.side + ' piece' : 'this piece') + ' — check the tag' + (pc.theirs ? ' matches ' + inr(pc.theirs) : '') + '.</div>';
-    }
+    var pc = priceCheck(), bad = pc && pc.bad;
+    if (pc) h += '<div class="pchk ' + (pc.bad ? 'bad' : pc.ok ? 'ok' : 'amb') + '">' + pc.text + '</div>';
     var anyway = (bad && D.sure) || D.force;
     h += '<button class="cta' + (anyway ? ' warn' : '') + '" data-a="save"' + (D.saving ? ' disabled' : '') + '>' + (D.saving ? '<span class="spin"></span>Saving' : anyway ? 'Save anyway' : D.dir === 'OUT' ? 'Save out' : 'Save in') + '</button>' +
       (D.msg ? '<div class="err">' + esc(D.msg) + '</div>' : '') + '<button class="ghost" data-a="x">Cancel</button></div>';
     return h;
   }
+  /** the piece being scanned against its ticket: same MRP as the piece asked for; totals level once both sides are even */
+  function priceCheck() {
+    if (!D || !D.id) return null;
+    var t = find(D.id); if (!t) return null;
+    var mine = rs(D.mrp);
+    if (D.dir === 'IN' && D.n) {
+      var w = waiting(t).filter(function (p) { return String(p.n) === String(D.n); })[0], want = w ? rs(w.mrp) : 0;
+      if (mine && want && mine !== want) return { bad: true, text: '⚠ Price doesn’t match what we asked for: this piece ' + inr(mine) + ', asked ' + inr(want) + '. Check it’s the right piece.' };
+    }
+    var x = totals(t, { dir: D.dir, mrp: mine, n: D.n });
+    if (D.dir === 'IN' && D.n) x.ni -= 1, x.inn -= rs((waiting(t).filter(function (p) { return String(p.n) === String(D.n); })[0] || {}).mrp);   // filling, not adding
+    if (!x.no || !x.ni) return null;
+    if (x.unknown) return { text: 'Price not known for every piece — check the tags.' };
+    if (x.no === x.ni && x.out !== x.inn) return { bad: true, text: '⚠ Totals don’t match: out ' + inr(x.out) + ' · in ' + inr(x.inn) + ' (' + inr(Math.abs(x.out - x.inn)) + ' gap). Check before saving.' };
+    if (x.out === x.inn) return { ok: true, text: '✓ Same value both ways · ' + inr(x.out) };
+    return { text: 'So far: out ' + inr(x.out) + ' (' + x.no + ' pc) · in ' + inr(x.inn) + ' (' + x.ni + ' pc)' };
+  }
 
-  // ---------- typing: kept as you type, so a redraw never loses it
+  // =====================================================================================
+  // typing, lists, taps
+  // =====================================================================================
   function onInput(e) {
     var el = e.target, id = el.id, v = el.value;
     if (D) {
@@ -382,27 +553,33 @@
       else if (id === 'ist-store' && D.other) { D.store = v.trim(); D.id = ''; }
       else if (id === 'ist-mrp') { var n = rs(v); if (n !== rs(D.mrp)) D.sure = false; D.mrp = n || ''; }
       else if (id === 'ist-them') D.them = v.trim();
+    } else if (R) {
+      if (id === 'ist-them') R.them = v.trim();
+      else if (id === 'ist-cust') R.customer = v;
+      else if (id === 'ist-cph') R.phone = v;
+      else if (id === 'ist-sphone') { R.storePhone = v.replace(/[^\d+ ]/g, ''); var c = document.querySelector('#vIst [data-a=callnew]'); if (c) c.href = tel(R.storePhone); }
     }
-    if ((id === 'ist-hsr' || id === 'ist-hiv') && OPEN_ID) { var b = BV[OPEN_ID] = BV[OPEN_ID] || {}; b[id === 'ist-hsr' ? 'hsr' : 'hiv'] = v; b.force = false; b.msg = ''; }
+    if ((id === 'ist-out' || id === 'ist-in') && OPEN_ID) { var b = BV[OPEN_ID] = BV[OPEN_ID] || {}; b[id === 'ist-out' ? 'out' : 'inn'] = v; b.force = false; b.msg = ''; }
   }
-  // ---------- the two list pills (store, your name)
   function onChange(e) {
-    var c = e.target.getAttribute && e.target.getAttribute('data-c'), v = e.target.value; if (!c) return;
-    if (c === 'me') { ls(ME_KEY, v); if (D) D.by = v; draw(); return; }
+    var c = e.target.getAttribute && e.target.getAttribute('data-c'), v = e.target.value;
+    if (e.target.id === 'ist-sphone' && R && String(R.storePhone || '').replace(/\D/g, '').length >= 8) { draw(); return; }   // show the Call button
+    if (!c) return;
+    if (c === 'me') { ls(ME_KEY, v); if (D) D.by = v; if (R) R.by = v; draw(); return; }
     if (c === 'store' && D) {
-      D.sure = false; D.msg = '';
+      D.sure = false; D.msg = ''; D.n = ''; D.auto = false;
       if (v === '__type') { D.other = true; D.store = ''; D.id = ''; draw(); setTimeout(function () { var s = $('ist-store'); if (s) s.focus(); }, 30); return; }
       D.store = v; D.other = false; D.id = null;
-      var c1 = cands(), same = c1.filter(function (t) { var o = t.out || t.inn; return o && D.style && o.style === D.style; });
-      if (!c1.length) D.id = ''; else if (same.length === 1) D.id = same[0].id;
+      var c1 = cands();
+      if (!c1.length) D.id = '';
+      else { var hit = c1.filter(function (t) { return waitMatch(t); }); if (hit.length === 1) { D.id = hit[0].id; pickWaiting(); } else if (c1.length === 1 && D.dir === 'OUT') D.id = c1[0].id; }
       draw();
     }
   }
-
-  // ---------- taps
   function onClick(e) {
     var b = e.target.closest('[data-a]'); if (!b) return;
     var a = b.getAttribute('data-a'), v = b.getAttribute('data-v'), id = b.getAttribute('data-id');
+    if (a !== 'drop') DROP = '';
     if (a === 'home') { letGo(); document.body.classList.remove('typing'); var sb = document.querySelector('#seg [data-v=vStyle]'); if (sb) sb.click(); return; }
     if (a === 'scan') { FLASH = null; return scan(b.getAttribute('data-dir')); }
     if (a === 'rescan') { if (D) { D.code = ''; D.amb = null; } draw(); openCam(); draw(); return; }
@@ -410,19 +587,52 @@
     if (a === 'amb') { WAIT = false; take(v); return; }
     if (a === 'edit') { D.edit = true; draw(); return; }
     if (a === 'x') { D = null; WAIT = false; draw(); return; }
-    if (a === 'att') { D.id = v; D.sure = false; D.force = false; D.msg = ''; draw(); return; }
+    if (a === 'att') { D.id = v; D.n = ''; D.auto = false; D.sure = false; D.force = false; D.msg = ''; pickWaiting(); draw(); return; }
+    if (a === 'wp') { D.n = v; D.sure = false; draw(); return; }
     if (a === 'type') { D.type = v; draw(); return; }
     if (a === 'save') return save();
     if (a === 'tk') { OPEN_ID = OPEN_ID === id ? '' : id; draw(); return; }
     if (a === 'bill') return bill(id, b);
-    if (a === 'addp') { var t = find(id); D = { dir: b.getAttribute('data-dir'), by: ls(ME_KEY), store: t && t.store, id: id }; OPEN_ID = ''; FLASH = null; draw(); openCam(); draw(); return; }
+    if (a === 'bmode') { var bv = BV[id] = BV[id] || {}; bv.mode = v; bv.inn = null; bv.msg = ''; draw(); return; }
+    if (a === 'addp') { var t = find(id); FLASH = null; OPEN_ID = ''; D = { dir: b.getAttribute('data-dir'), by: ls(ME_KEY), store: t && t.store, id: id }; R = null; draw(); openCam(); draw(); return; }
+    if (a === 'drop') return drop(id, b.getAttribute('data-n'));
     if (a === 'wa') return remind(id);
+    if (a === 'wac') return tellCustomer(id);
+    if (a === 'unask') { BASK.items.splice(Number(v), 1); if (!BASK.items.length) { BASK.store = ''; R = null; } saveBask(); draw(); return; }
+    if (a === 'rmode') { R.mode = v; draw(); return; }
+    if (a === 'rid') { R.id = v; draw(); return; }
+    if (a === 'rclear') { if (b.getAttribute('data-sure') !== '1') { b.setAttribute('data-sure', '1'); b.textContent = 'Tap again to clear the request'; return; } BASK = { store: '', items: [] }; R = null; saveBask(); draw(); return; }
+    if (a === 'rsave') return saveRequest();
+    if (a === 'callnew') { if (R && R.storePhone) call('istPhone', [pin(), { store: BASK.store, phone: R.storePhone }]).then(function (r) { if (r && r.ok) S.phones[r.store] = r.phone; }, function () {}); return; }   // the tel: link dials
     if (a === 'cancel') {
       if (b.getAttribute('data-sure') !== '1') { b.setAttribute('data-sure', '1'); b.textContent = 'Tap again to cancel ' + id; return; }
       call('istCancel', [pin(), id, ls(ME_KEY)]).then(function (r) { if (r && r.ok) { OPEN_ID = ''; load(true); } else alertMsg(r); }, function (e) { alertMsg({ error: e && e.message }); });
     }
   }
   function alertMsg(r) { S.err = (r && (r.message || r.error)) || 'Could not save — try again.'; draw(); }
+  function keep(t) { var i = S.t.map(function (x) { return x.id; }).indexOf(t.id); if (i >= 0) S.t[i] = t; else S.t.unshift(t); }
+  function flash(f) { FLASH = f; setTimeout(function () { if (FLASH === f) { FLASH = null; if (!D && !typingBox()) draw(); } }, f.next ? 20000 : 6000); }
+
+  function saveRequest() {
+    R.msg = '';
+    var by = R.by || ls(ME_KEY);
+    if (!String(R.them || '').trim()) R.msg = 'Type who confirmed it on the call at ' + BASK.store + '.';
+    else if (!by) R.msg = 'Choose your name (Saving as).';
+    else if (R.phone && String(R.phone).replace(/\D/g, '').length < 10) R.msg = 'Customer phone looks short — 10 digits, or leave it empty.';
+    if (R.msg) { draw(); return; }
+    R.saving = true; draw();
+    var my = R, sp = String(R.storePhone || '').replace(/\D/g, '').length >= 8 ? R.storePhone : '';
+    call('istRequest', [pin(), { id: R.id || '', store: BASK.store, pieces: BASK.items, by: by, them: R.them, customer: R.customer || '', phone: R.phone || '', mode: R.mode, storePhone: sp }]).then(function (r) {
+      if (R !== my) return;
+      R.saving = false;
+      if (!r || !r.ok) { R.msg = (r && (r.message || r.error)) || 'Not saved.'; draw(); load(true); return; }
+      keep(r.ticket); if (sp) S.phones[BASK.store] = sp.replace(/[^\d+]/g, '');
+      var n = BASK.items.length, st = BASK.store;
+      BASK = { store: '', items: [] }; R = null; saveBask();
+      flash({ text: '✓ ' + r.id + ' · asked ' + st + ' for ' + n + ' pc' + (n > 1 ? 's' : '') + '. Now scan out the piece we send in return.', next: r.id });
+      draw(); load(true);
+    }, function (e) { if (R !== my) return; R.saving = false; R.msg = 'Not saved — ' + (e && e.message || e) + '. Checking the list before you try again…'; draw(); S.loading = false; load(true); });
+  }
   function save() {
     D.msg = '';
     var cand = cands();
@@ -433,10 +643,10 @@
     else if (!String(D.them || '').trim()) D.msg = D.dir === 'OUT' ? 'Type who is receiving it at ' + D.store + '.' : 'Type who sent it from ' + D.store + '.';
     else if (!D.by) D.msg = 'Choose your name (Saving as).';
     if (D.msg) { draw(); return; }
-    var pc = priceCheck();                               // different MRP: first tap only warns
-    if (pc && pc.ok === false && !D.sure) { D.sure = true; D.msg = 'Prices don’t match. Tap “Save anyway” only if you’ve checked it’s the right piece.'; draw(); return; }
+    var pc = priceCheck();
+    if (pc && pc.bad && !D.sure) { D.sure = true; D.msg = 'Prices don’t match. Tap “Save anyway” only if you’ve checked it’s the right piece.'; draw(); return; }
     D.saving = true; draw();
-    var my = D, p = { dir: D.dir, id: D.id || '', store: D.store, type: D.type || (D.dir === 'IN' ? 'WE' : 'THEY'), style: D.style, barcode: D.code, size: D.size, mrp: rs(D.mrp) || '', by: D.by, them: String(D.them || '').trim(), force: !!D.force };
+    var my = D, p = { dir: D.dir, id: D.id || '', n: D.n || '', store: D.store, type: D.type || (D.dir === 'IN' ? 'WE' : 'THEY'), style: D.style, barcode: D.code, size: D.size, mrp: rs(D.mrp) || '', desc: D.desc || '', by: D.by, them: String(D.them || '').trim(), force: !!D.force };
     call('istScan', [pin(), p]).then(function (r) {
       if (D !== my) return;
       if (!r || !r.ok) {
@@ -444,13 +654,11 @@
         if (r && r.dup) { D.force = true; D.msg += ' Tap “Save anyway” only if this is a second piece.'; }
         draw(); load(true); return;
       }
-      var t = r.ticket; D = null;
-      var i = S.t.map(function (x) { return x.id; }).indexOf(t.id); if (i >= 0) S.t[i] = t; else S.t.unshift(t);
-      OPEN_ID = t.status === 'OPEN' && t.out && t.inn ? t.id : '';
-      var g = gap(t), fl = FLASH = { bad: !!g, text: '✓ Saved · ' + t.id + (t.status === 'CLOSED' ? ' · CLOSED' : ' · still needs: ' + missing(t).join(', ').replace('HSR', 'SR').replace('HIV', 'IV')) + (g ? ' · ⚠ price differs' : '') };
-      S.err = ''; draw();
-      setTimeout(function () { if (FLASH === fl) { FLASH = null; if (!D && !typingBox()) draw(); } }, 6000);
-      load(true);
+      var t = r.ticket, dir = D.dir; D = null; keep(t);
+      OPEN_ID = t.status === 'OPEN' && !waiting(t).length && outs(t).length && ins(t).length ? t.id : '';
+      var g = gap(t), m = missing(t);
+      flash({ bad: !!g, text: '✓ Saved ' + dir + ' · ' + t.id + (r.filled ? ' · asked piece arrived' : '') + (t.status === 'CLOSED' ? ' · CLOSED' : m.length ? ' · still needs: ' + m.join(', ') : '') + (g ? ' · ⚠ price differs' : '') + (r.filled && t.phone ? ' · tap the ticket → WhatsApp customer' : '') });
+      S.err = ''; draw(); load(true);
     }, function (e) {
       if (D !== my) return;
       D.saving = false; D.msg = 'Not saved — ' + (e && e.message || e) + '. Checking the list before you try again…'; draw();
@@ -458,34 +666,49 @@
     });
   }
   function bill(id, btn) {
-    var bv = BV[id] = BV[id] || {}, me = ls(ME_KEY);
-    var hsr = ($('ist-hsr') || {}).value || '', hiv = ($('ist-hiv') || {}).value || '';
-    bv.hsr = hsr; bv.hiv = hiv; bv.msg = '';
-    var t = find(id);
+    var bv = BV[id] = BV[id] || {}, me = ls(ME_KEY), t = find(id);
+    var out = ($('ist-out') || {}).value || '', inn = ($('ist-in') || {}).value || '', mode = bv.mode || (t && t.mode);
+    bv.out = out; bv.inn = inn; bv.msg = '';
     if (!me) { bv.msg = 'Choose your name (Saving as).'; draw(); return; }
-    if (!hsr.trim() && !hiv.trim()) { bv.msg = 'Type the SR or IV number.'; draw(); return; }
-    if (t && t.hsr && t.hiv && hsr === t.hsr && hiv === t.hiv) { bv.msg = 'Nothing new to save.'; draw(); return; }
-    letGo();                                            // close the keyboard before saving
+    if (!out.trim() && !inn.trim() && (!t || mode === t.mode)) { bv.msg = 'Type the IV or ' + (mode === 'BILLED' ? 'IV' : 'SR') + ' number.'; draw(); return; }
+    letGo();
     btn.disabled = true; btn.innerHTML = '<span class="spin"></span>Saving';
-    call('istBill', [pin(), { id: id, hsr: hsr, hiv: hiv, by: me, force: !!bv.force }]).then(function (r) {
+    call('istBill', [pin(), { id: id, mode: mode, out: out, inn: inn, by: me, force: !!bv.force }]).then(function (r) {
       if (!r || !r.ok) {
         bv.msg = (r && (r.message || r.error)) || 'Not saved — try again.';
         if (r && r.clash) { bv.force = true; bv.msg += ' Same bill for two swaps? Tap “Save anyway”. Otherwise check the number.'; }
         draw(); return;
       }
-      var t2 = r.ticket, i = S.t.map(function (x) { return x.id; }).indexOf(t2.id); if (i >= 0) S.t[i] = t2;
-      delete BV[id];
-      if (t2.status === 'CLOSED') OPEN_ID = ''; S.err = ''; draw();
+      keep(r.ticket); delete BV[id];
+      if (r.ticket.status === 'CLOSED') { OPEN_ID = ''; flash({ text: '✓ ' + id + ' closed.' }); }
+      S.err = ''; draw();
     }, function (e) { bv.msg = 'Not saved — ' + (e && e.message || e); draw(); });
   }
+  function drop(id, n) {
+    var key = id + '#' + n;
+    if (DROP !== key) { DROP = key; draw(); return; }
+    DROP = '';
+    call('istDrop', [pin(), { id: id, n: n, by: ls(ME_KEY) }]).then(function (r) { if (r && r.ok) { keep(r.ticket); draw(); } else alertMsg(r); }, function (e) { alertMsg({ error: e && e.message }); });
+  }
+  function plist(a) { return a.map(function (p) { return p.style + ' size ' + p.size + (rs(p.mrp) ? ' (MRP ' + inr(rs(p.mrp)) + ')' : ''); }).join(', '); }
   function remind(id) {
     var t = find(id); if (!t) return;
-    var o = t.out, i = t.inn, g = gap(t), msg = 'Hi Team ' + t.store + ', this is CK Sarath City. Following up on our transfer ' + t.id + ':\n';
-    if (o) msg += '• We sent ' + o.style + ' size ' + o.size + (rs(o.mrp) ? ' (MRP ' + inr(rs(o.mrp)) + ')' : '') + ' on ' + day(o.at) + '.\n';
-    if (i) msg += '• We received ' + i.style + ' size ' + i.size + (rs(i.mrp) ? ' (MRP ' + inr(rs(i.mrp)) + ')' : '') + ' on ' + day(i.at) + '.\n';
-    if (g) msg += '• The two MRPs don’t match — please check before we bill.\n';
-    msg += !o ? '• Our replacement piece is pending from our side — will send shortly.\n' : !i ? '• Still waiting for the replacement piece from your side. Please send it.\n' : '• Please complete the exchange in the system.\n';
-    msg += 'Thanks!';
-    window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank');
+    var o = outs(t).filter(function (p) { return p.state === 'DONE'; }), got = ins(t).filter(function (p) { return p.state === 'DONE'; }), w = waiting(t), g = gap(t);
+    var msg = 'Hi Team ' + t.store + ', this is ' + (S.set.store || 'us') + '. About our transfer ' + t.id + ':\n';
+    if (o.length) msg += '• We sent: ' + plist(o) + '.\n';
+    if (got.length) msg += '• We received: ' + plist(got) + '.\n';
+    if (w.length) msg += '• Still waiting for: ' + plist(w) + '. Please send.\n';
+    if (!o.length) msg += '• Our replacement piece is on the way from our side.\n';
+    if (g) msg += '• The values don’t match (' + inr(g.out) + ' out · ' + inr(g.inn) + ' in) — please check before billing.\n';
+    if (!w.length && o.length && got.length) msg += '• Please complete the exchange in the system.\n';
+    window.open('https://wa.me/?text=' + encodeURIComponent(msg + 'Thanks!'), '_blank');
+  }
+  function tellCustomer(id) {
+    var t = find(id); if (!t || !t.phone) return;
+    var got = ins(t).filter(function (p) { return p.state === 'DONE'; }), w = waiting(t);
+    var msg = 'Hello' + (t.customer ? ' ' + t.customer : '') + ', this is ' + (S.set.store || 'the store') + '. ' +
+      (got.length ? 'Good news — your ' + plist(got).replace(/ \(MRP[^)]*\)/g, '') + (got.length > 1 ? ' have' : ' has') + ' arrived. You can collect ' + (got.length > 1 ? 'them' : 'it') + ' any time today.'
+        : 'We are getting ' + plist(w).replace(/ \(MRP[^)]*\)/g, '') + ' for you from our ' + t.store + ' store. We will message you as soon as it arrives.') + ' Thank you!';
+    window.open('https://wa.me/' + wa(t.phone) + '?text=' + encodeURIComponent(msg), '_blank');
   }
 })();
