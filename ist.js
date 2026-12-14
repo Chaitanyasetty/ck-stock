@@ -242,7 +242,7 @@
       if (!r || !r.ok) { S.err = (r && (r.message || r.error)) || 'No answer'; if (/unknown call/i.test(S.err)) S.err = 'The IST backend is not switched on yet (Ist.gs + new deployment version).'; if (VIEW) draw(); return; }
       if (r.v !== 2) { S.err = 'The sheet still runs IST v1 — paste Ist.gs v2.0 and deploy a new version.'; }
       else S.err = '';
-      S.t = r.tickets || []; S.staff = r.staff || []; S.stores = r.stores || []; S.phones = r.phones || {}; if (r.settings) S.set = r.settings; S.at = Date.now();
+      S.t = r.tickets || []; S.staff = r.staff || []; S.stores = r.stores || []; S.phones = r.phones || {}; S.contacts = r.contacts || {}; if (r.settings) S.set = r.settings; S.at = Date.now();
       if (VIEW) draw(); bar();
     }, function (e) {
       S.loading = false; S.err = /unknown call/i.test(String(e && e.message)) ? 'The IST backend is not switched on yet (Ist.gs + new deployment version).' : 'Could not reach the sheet: ' + (e && e.message || e); if (VIEW) draw();
@@ -441,14 +441,52 @@
       '<datalist id="ist-names">' + namesAt(store).map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>';
   }
 
+  // ---------- v2.1 named contacts per store (consent logged)
+  var ADD = null;
+  function contactsOf(store) { var k, n = norm(store), c = S.contacts || {}; for (k in c) if (norm(k) === n) return c[k]; var p = phoneOf(store); return p ? [{ name: '', phone: p }] : []; }
+  function people(store) {
+    var h = '<div class="q">Call first · whoever picks up</div>';
+    contactsOf(store).forEach(function (c) {
+      h += '<div class="row"><span><b>' + esc(c.name || 'Name not saved') + '</b> <span class="newt">' + esc(c.phone) + (c.consent === 'YES' ? '' : ' · consent not recorded') + '</span></span>' +
+        '<a class="lnk grn" href="' + esc(tel(c.phone)) + '" data-a="dial" data-v="' + esc(c.name || '') + '">Call</a></div>';
+    });
+    if (!ADD || norm(ADD.store) !== norm(store)) return h + '<button class="lnk ink" data-a="cadd">+ Add a contact</button>';
+    return h + '<div class="two"><input class="f" id="ist-cn" placeholder="Name" autocapitalize="words" value="' + esc(ADD.name) + '"><input class="f" id="ist-cp" inputmode="tel" placeholder="Mobile" value="' + esc(ADD.phone) + '"></div>' +
+      '<label class="meta" style="display:flex;gap:10px;align-items:flex-start;margin:12px 4px 0"><input type="checkbox" id="ist-cok"' + (ADD.ok ? ' checked' : '') + '><span>They said yes to saving this number for store calls.</span></label>' +
+      '<button class="cta" data-a="csave">' + (ADD.saving ? 'Saving…' : 'Save contact') + '</button>' +
+      (ADD.msg ? '<div class="err">' + esc(ADD.msg) + '</div>' : '') + '<button class="ghost" data-a="cx">Cancel</button>';
+  }
+  function contactInput(el) {
+    if (!ADD) return false;
+    if (el.id === 'ist-cn') ADD.name = el.value; else if (el.id === 'ist-cp') ADD.phone = el.value; else if (el.id === 'ist-cok') ADD.ok = el.checked; else return false;
+    return true;
+  }
+  function contactClick(a, v) {
+    if (a === 'dial') { if (R && !R.them && v) { R.them = v; var t = $('ist-them'); if (t) t.value = v; } return true; }
+    if (a === 'cadd') { ADD = { store: BASK.store, name: '', phone: '', ok: false }; draw(); return true; }
+    if (a === 'cx') { ADD = null; draw(); return true; }
+    if (a !== 'csave') return false;
+    if (!ADD || ADD.saving) return true;
+    var x = ADD, by = (R && R.by) || ls(ME_KEY), n = $('ist-cn'), p = $('ist-cp'), k = $('ist-cok');
+    if (n) x.name = n.value; if (p) x.phone = p.value; if (k) x.ok = k.checked;
+    x.msg = !x.name.trim() ? 'Type their name.' : x.phone.replace(/\D/g, '').length < 10 ? 'Mobile needs 10 digits.' : !x.ok ? 'Ask them first, then tick the box.' : !by ? 'Choose your name (Saving as) first.' : '';
+    if (x.msg) { draw(); return true; }
+    x.saving = true; draw();
+    call('istContact', [pin(), { store: x.store, name: x.name.trim(), phone: x.phone, consent: true, by: by }]).then(function (r) {
+      x.saving = false;
+      if (!r || !r.ok) { x.msg = (r && (r.message || r.error)) || 'Not saved.'; draw(); return; }
+      S.contacts = r.contacts || {}; ADD = null; draw();
+    }, function (e) { x.saving = false; x.msg = 'Not saved — ' + (e && e.message || e); draw(); });
+    return true;
+  }
+
   // ---------- the request card (from Ask on the search screen)
   function request() {
     R = R || { mode: S.set.mode || 'BILLED', id: '' };
     var ph = phoneOf(BASK.store), open = S.t.filter(function (t) { return t.status === 'OPEN' && norm(t.store) === norm(BASK.store); });
     var h = '<div class="glass card"><div class="kick">Request from another store</div><div class="it">' + esc(BASK.store) + '</div>';
     h += '<div class="meta">' + BASK.items.length + ' piece' + (BASK.items.length > 1 ? 's' : '') + ' — call first and check each one is physically there.</div>';
-    if (ph) h += '<a class="cta call" href="' + esc(tel(ph)) + '">Call ' + esc(BASK.store) + ' · ' + esc(ph) + '</a>';
-    else h += '<div class="manual"><input class="f" id="ist-sphone" inputmode="tel" placeholder="Store phone (saved for next time)" value="' + esc(R.storePhone || '') + '">' + (R.storePhone ? '<a href="' + esc(tel(R.storePhone)) + '" data-a="callnew">Call</a>' : '') + '</div>';
+    h += people(BASK.store);
     h += '<div class="q">Asking for</div>';
     BASK.items.forEach(function (i, k) {
       h += '<div class="pc"><i>↓</i><div class="x"><b>' + esc(i.style) + '</b> · ' + esc(i.size) + (i.barcode ? ' <span>' + esc(tail(i.barcode)) + '</span>' : '') + (rs(i.mrp) ? ' · ' + inr(rs(i.mrp)) : '') + (i.desc ? '<span> · ' + esc(i.desc) + '</span>' : '') + '</div><button class="rm" data-a="unask" data-v="' + k + '">×</button></div>';
@@ -547,6 +585,7 @@
   // =====================================================================================
   function onInput(e) {
     var el = e.target, id = el.id, v = el.value;
+    if (contactInput(el)) return;
     if (D) {
       if (id === 'ist-style') D.style = v.trim().toUpperCase();
       else if (id === 'ist-size') D.size = v.trim().toUpperCase();
@@ -579,6 +618,7 @@
   function onClick(e) {
     var b = e.target.closest('[data-a]'); if (!b) return;
     var a = b.getAttribute('data-a'), v = b.getAttribute('data-v'), id = b.getAttribute('data-id');
+    if (contactClick(a, v)) return;
     if (a !== 'drop') DROP = '';
     if (a === 'home') { letGo(); document.body.classList.remove('typing'); var sb = document.querySelector('#seg [data-v=vStyle]'); if (sb) sb.click(); return; }
     if (a === 'scan') { FLASH = null; return scan(b.getAttribute('data-dir')); }
