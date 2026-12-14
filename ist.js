@@ -299,7 +299,7 @@
     var ph = phoneOf(BASK.store), n = BASK.items.length;
     el.className = '';
     el.innerHTML = '<div class="t"><b>Request · ' + esc(BASK.store) + '</b><small>' + (note ? esc(note) : n + ' pc' + (n > 1 ? 's' : '') + ' · ' + esc(BASK.items.map(function (i) { return i.size; }).join(', '))) + '</small></div>' +
-      (ph ? '<a href="' + esc(tel(ph)) + '">Call</a>' : '') + '<button type="button" data-b="next">Next ›</button>';
+      (function (cs) { return cs.length === 1 ? '<a href="' + esc(tel(cs[0].phone)) + '">Call' + (cs[0].name ? ' ' + esc(cs[0].name.split(' ')[0]) : '') + '</a>' : cs.length > 1 ? '<button type="button" data-b="next">Call · ' + cs.length + '</button>' : ''; })(contactsOf(BASK.store)) + '<button type="button" data-b="next">Next ›</button>';
   }
 
   // =====================================================================================
@@ -447,7 +447,7 @@
   function people(store) {
     var h = '<div class="q">Call first · whoever picks up</div>';
     contactsOf(store).forEach(function (c) {
-      h += '<div class="row"><span><b>' + esc(c.name || 'Name not saved') + '</b> <span class="newt">' + esc(c.phone) + (c.consent === 'YES' ? '' : ' · consent not recorded') + '</span></span>' +
+      h += '<div class="row"><span><b>' + esc(c.name || 'Name not saved') + '</b> <span class="newt">' + esc(c.phone) + '</span>' + (c.consent === 'YES' ? '' : ' <button class="edit" data-a="cadd" data-v="' + esc(c.phone) + '">Add name &amp; consent</button>') + '</span>' +
         '<a class="lnk grn" href="' + esc(tel(c.phone)) + '" data-a="dial" data-v="' + esc(c.name || '') + '">Call</a></div>';
     });
     if (!ADD || norm(ADD.store) !== norm(store)) return h + '<button class="lnk ink" data-a="cadd">+ Add a contact</button>';
@@ -463,7 +463,7 @@
   }
   function contactClick(a, v) {
     if (a === 'dial') { if (R && !R.them && v) { R.them = v; var t = $('ist-them'); if (t) t.value = v; } return true; }
-    if (a === 'cadd') { ADD = { store: BASK.store, name: '', phone: '', ok: false }; draw(); return true; }
+    if (a === 'cadd') { ADD = { store: BASK.store, name: '', phone: v || '', ok: false }; draw(); return true; }
     if (a === 'cx') { ADD = null; draw(); return true; }
     if (a !== 'csave') return false;
     if (!ADD || ADD.saving) return true;
