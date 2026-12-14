@@ -7,7 +7,7 @@
  *
  * v2.2 · SPEED: the sheet is read ONCE per save (v2.0 read it 3–4 times); pieces are written in one go.
  *        MISTAKE GUARDS: a barcode already sent OUT (or received IN) on an open ticket is flagged ·
- *        the IN bill number cannot be the same as the OUT bill number · a piece cannot be scanned on a
+ *        Billed already: IN and OUT share the same IV (typed once) · a piece cannot be scanned on a
  *        closed / cancelled ticket · names, phones and sizes are cleaned before they are saved.
  *        Same calls, same tabs, same columns as v2.0 — the phone app needs no change for this file.
  *
@@ -172,7 +172,6 @@ function istBill(pin, b, hsr, hiv, by) {
     if (!istName_(b.by)) return { ok: false, error: 'Choose your name (Saving as).' };
     if (!outNo && !inNo && mode === t.mode) return { ok: false, error: 'Type a bill number.' };
     var o2 = outNo || t.outBill, i2 = inNo || (mode === t.mode ? t.inBill : '');
-    if (o2 && i2 && o2 === i2) return { ok: false, error: 'The OUT and IN bill numbers are the same (' + o2 + '). Each side has its own bill.' };
     if (!b.force) {
       var clash = db.tickets.filter(function (x) { return x.id !== id && x.status !== 'CANCELLED' && ((outNo && (x.outBill === outNo || x.inBill === outNo)) || (inNo && (x.inBill === inNo || x.outBill === inNo))); })[0];
       if (clash) return { ok: false, clash: clash.id, error: (outNo && (clash.outBill === outNo || clash.inBill === outNo) ? outNo : inNo) + ' is already on ' + clash.id + ' (' + clash.store + ').' };

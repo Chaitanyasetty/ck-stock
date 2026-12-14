@@ -725,6 +725,7 @@
   function bill(id, btn) {
     var bv = BV[id] = BV[id] || {}, me = ls(ME_KEY), t = find(id);
     var out = ($('ist-out') || {}).value || '', inn = ($('ist-in') || {}).value || '', mode = bv.mode || (t && t.mode);
+    if (mode === 'BILLED' && out.trim() && !inn.trim()) inn = out;   // billed already: one IV for both sides
     bv.out = out; bv.inn = inn; bv.msg = '';
     if (!me) { bv.msg = 'Choose your name (Saving as).'; draw(); return; }
     if (!out.trim() && !inn.trim() && (!t || mode === t.mode)) { bv.msg = 'Type the IV or ' + (mode === 'BILLED' ? 'IV' : 'SR') + ' number.'; draw(); return; }
