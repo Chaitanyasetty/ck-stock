@@ -1,5 +1,5 @@
 /*
- * CK Stock Check · IST tab (inter-store transfers)   · ist.js · v2.0 · 14 Dec 2026
+ * CK Stock Check · IST tab (inter-store transfers)   · ist.js · v2.2 · 14 Dec 2026
  * Added to the app by index.html as it opens. Talks to Ist.gs v2.0 through the live-scan door (Api.gs).
  * The store search, Health and Transfers tabs are not changed — v2 only ADDS to the search screen:
  *
@@ -504,9 +504,11 @@
       h += '<div class="pc"><i>↓</i><div class="x"><b>' + esc(i.style) + '</b> · ' + esc(i.size) + (i.barcode ? ' <span>' + esc(tail(i.barcode)) + '</span>' : '') + (rs(i.mrp) ? ' · ' + inr(rs(i.mrp)) : '') + (i.desc ? '<span> · ' + esc(i.desc) + '</span>' : '') + '</div><button class="rm" data-a="unask" data-v="' + k + '">×</button></div>';
     });
     h += '<div class="meta" style="margin:4px 0 0 22px">More sizes or styles from ' + esc(BASK.store) + '? <button class="edit" data-a="home">Search → Ask</button></div>';
+    if (!R.them) { var nc = contactsOf(BASK.store).filter(function (c) { return c.name; }); if (nc.length === 1) R.them = nc[0].name; }
     h += themRow('Confirmed by', R.them, BASK.store);
     h += '<div class="row"><label>Customer bill</label><span class="tog"><button type="button" data-a="rmode" data-v="BILLED" class="' + (R.mode === 'BILLED' ? 'on' : '') + '">Billed already</button><button type="button" data-a="rmode" data-v="EXCHANGE" class="' + (R.mode === 'EXCHANGE' ? 'on' : '') + '">Exchange first</button></span></div>';
-    h += '<div class="two"><input class="f" id="ist-cust" placeholder="Customer name" autocapitalize="words" value="' + esc(R.customer || '') + '"><input class="f" id="ist-cph" inputmode="tel" placeholder="Customer phone" value="' + esc(R.phone || '') + '"></div>';
+    if (R.cust || R.customer || R.phone) h += '<div class="two"><input class="f" id="ist-cust" placeholder="Customer name" autocapitalize="words" value="' + esc(R.customer || '') + '"><input class="f" id="ist-cph" inputmode="tel" placeholder="Customer phone" value="' + esc(R.phone || '') + '"></div>';
+    else h += '<div class="meta" style="margin:8px 4px 0"><button class="edit" style="padding:0" data-a="rcust">+ Customer name &amp; phone</button> <span>(optional · to WhatsApp them when it arrives)</span></div>';
     if (open.length) {
       h += '<div class="q">Ticket</div><button class="att' + (!R.id ? ' on' : '') + '" data-a="rid" data-v=""><span>New ticket</span></button>';
       open.forEach(function (t) { h += '<button class="att' + (R.id === t.id ? ' on' : '') + '" data-a="rid" data-v="' + esc(t.id) + '"><span>Add to ' + esc(t.id) + ' · ' + live(t).length + ' pcs so far</span><span class="pr">' + day(t.openedMs) + '</span></button>'; });
@@ -543,6 +545,7 @@
       S.stores.map(function (s) { return '<option' + (s === D.store && !D.other ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') +
       '<option value="__type"' + (D.other ? ' selected' : '') + '>Type another store…</option></select></span></div>';
     if (D.other) h += '<input class="f" id="ist-store" placeholder="Store name" value="' + esc(D.store || '') + '" style="margin:-4px 0 8px">';
+    if (!D.them && D.id) { var tt = find(D.id), nm = tt && String(tt.them || '').split(' · ').filter(Boolean); if (nm && nm.length) D.them = nm[nm.length - 1]; }
     h += themRow(D.dir === 'OUT' ? 'Received by' : 'Sent by', D.them, D.store);
     h += '<div class="row">' + me() + '</div>';
     if (D.store || D.other) {
@@ -651,6 +654,7 @@
     if (a === 'wa') return remind(id);
     if (a === 'wac') return tellCustomer(id);
     if (a === 'unask') { BASK.items.splice(Number(v), 1); if (!BASK.items.length) { BASK.store = ''; R = null; } saveBask(); draw(); return; }
+    if (a === 'rcust') { R.cust = true; draw(); setTimeout(function () { var c = $('ist-cust'); if (c) c.focus(); }, 30); return; }
     if (a === 'rmode') { R.mode = v; draw(); return; }
     if (a === 'rid') { R.id = v; draw(); return; }
     if (a === 'rclear') { if (b.getAttribute('data-sure') !== '1') { b.setAttribute('data-sure', '1'); b.textContent = 'Tap again to clear the request'; return; } BASK = { store: '', items: [] }; R = null; saveBask(); draw(); return; }
