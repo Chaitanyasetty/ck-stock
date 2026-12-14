@@ -390,7 +390,7 @@
     } else if (S.at && !S.err && !D && !BASK.items.length) h += '<div class="empty">No open tickets — all transfers are closed. ✓</div>';
     var closed = S.t.filter(function (t) { return t.status !== 'OPEN'; }).sort(function (a, b) { return b.closedMs - a.closedMs; });
     if (closed.length) h += '<details class="dtl"><summary>Closed · last 7 days <span>' + closed.length + '</span></summary>' + closed.map(tk).join('') + '</details>';
-    h += '<div class="foot">A ticket closes when nothing is waiting, at least one piece went out and one came in, and both bill numbers are in: IV for OUT; SR for IN (IV when the customer was billed already). Full register: Google Sheet → “IST Tickets” and “IST Pieces”. Keep the paper register too.</div>';
+    h += '<div class="foot">A ticket closes by itself once the pieces are in and both bill numbers are saved.</div>';
     el.innerHTML = h;
     setTimeout(barBack, 350);
   }
@@ -403,15 +403,27 @@
       (p.barcode ? ' <span>' + esc(tail(p.barcode)) + '</span>' : '') + (rs(p.mrp) ? ' · ' + inr(rs(p.mrp)) : '') + who + '</div>' +
       (open ? '<button class="rm' + (DROP === key ? ' sure' : '') + '" data-a="drop" data-id="' + esc(t.id) + '" data-n="' + p.n + '">' + (DROP === key ? 'Remove?' : '×') + '</button>' : '') + '</div>';
   }
+  function pshort(p) {
+    var w = p.state === 'WAITING';
+    return '<div class="pc' + (w ? ' wait' : '') + '"><i>' + (p.dir === 'OUT' ? '↑' : '↓') + '</i><div class="x">' + (w ? '<b>Waiting</b>' : p.dir === 'OUT' ? 'Sent' : 'Received') + ' · <b>' + esc(p.style || p.barcode) + '</b> · ' + esc(p.size || '?') + '</div></div>';
+  }
+  function nextStep(t) {
+    var w = waiting(t);
+    if (!outs(t).length) return 'Next: scan out our piece';
+    if (w.length) return 'Next: scan in size ' + w.map(function (p) { return p.size; }).join(', ') + ' when it arrives';
+    if (!ins(t).length) return 'Next: scan in their piece';
+    if (!t.outBill || !t.inBill) return 'Next: tap here and add bill numbers';
+    return '';
+  }
   function tk(t) {
     var openT = t.status === 'OPEN', a = ageDays(t), g = gap(t), exp = openT && OPEN_ID === t.id;
     var tag = t.status === 'CLOSED' ? '<span class="tag2 ok">CLOSED</span>' : t.status === 'CANCELLED' ? '<span class="tag2 grey">CANCELLED</span>' : a >= (S.set.late || 2) ? '<span class="tag2 red">' + a + ' DAYS</span>' : '<span class="tag2">OPEN</span>';
     if (g && t.status !== 'CANCELLED') tag = '<span class="tag2 red">PRICE ≠</span> ' + tag;
     var h = '<div class="glass tk' + (openT && a >= (S.set.late || 2) ? ' old' : '') + '"><div class="h" data-a="tk" data-id="' + esc(t.id) + '"><b>' + esc(t.id) + ' · ' + (openT ? esc(t.type === 'They requested' ? 'They asked' : 'We asked') : esc(t.store)) + '</b><span>' + tag + '</span></div>';
     var ps = live(t).sort(function (x, y) { return (x.dir === y.dir ? 0 : x.dir === 'OUT' ? -1 : 1) || x.n - y.n; });
-    h += '<div class="ln">' + (ps.length ? ps.map(function (p) { return pline(p, t, exp); }).join('') : '<span class="miss">No pieces yet</span>') + '</div>';
-    if (t.customer || t.phone) h += '<div class="ln"><span>Customer</span> ' + esc(t.customer || '') + (t.phone ? ' · ' + esc(t.phone) : '') + '</div>';
-    h += '<div class="ln"><span>' + (t.mode === 'BILLED' ? 'Billed already' : 'Exchange first') + ' ·</span> IV out ' + (t.outBill ? esc(t.outBill) : '<span class="miss">—</span>') + ' &nbsp;·&nbsp; ' + inLabel(t) + ' in ' + (t.inBill ? esc(t.inBill) : '<span class="miss">—</span>') + '</div>';
+    h += '<div class="ln">' + (ps.length ? ps.map(function (p) { return exp ? pline(p, t, exp) : pshort(p); }).join('') : '<span class="miss">No pieces yet</span>') + '</div>';
+    if ((exp || !openT) && (t.customer || t.phone)) h += '<div class="ln"><span>Customer</span> ' + esc(t.customer || '') + (t.phone ? ' · ' + esc(t.phone) : '') + '</div>';
+    if (exp || !openT) h += '<div class="ln"><span>' + (t.mode === 'BILLED' ? 'Billed already' : 'Exchange first') + ' ·</span> IV out ' + (t.outBill ? esc(t.outBill) : '<span class="miss">—</span>') + ' &nbsp;·&nbsp; ' + inLabel(t) + ' in ' + (t.inBill ? esc(t.inBill) : '<span class="miss">—</span>') + '</div>';
     if (g) h += '<div class="ln miss">⚠ Price differs: out ' + inr(g.out) + ' · in ' + inr(g.inn) + ' (' + inr(Math.abs(g.out - g.inn)) + ' gap) — check with ' + esc(t.store) + ' before billing.</div>';
     if (exp) {
       var bv = BV[t.id] || {}, mode = bv.mode || t.mode, ph = phoneOf(t.store), arrived = ins(t).some(function (p) { return p.state === 'DONE'; });
@@ -427,7 +439,7 @@
         '<button class="lnk" data-a="wa" data-id="' + esc(t.id) + '">WhatsApp store</button>' +
         (t.phone ? '<button class="lnk' + (arrived ? ' grn' : '') + '" data-a="wac" data-id="' + esc(t.id) + '">WhatsApp customer</button>' : '') +
         '<button class="lnk red" data-a="cancel" data-id="' + esc(t.id) + '">Cancel ticket</button></div></div>';
-    } else if (openT) h += '<div class="ln miss">Missing: ' + missing(t).join(' · ') + '</div>';
+    } else if (openT && nextStep(t)) h += '<div class="ln" style="font-weight:600;color:var(--pot)">→ ' + esc(nextStep(t)) + '</div>';
     return h + '</div>';
   }
   function me(cur) {
