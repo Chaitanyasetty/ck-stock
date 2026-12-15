@@ -898,3 +898,6 @@
     window.open('https://wa.me/' + (d.length >= 12 ? d : '') + '?text=' + encodeURIComponent(msg + 'Thanks!'), '_blank');
   }
 })();
+
+/* PORTER TAB LOADER · 15 Dec 2026 · loads trips.js (Porter tab + Health/Transfers switch). Delete these 2 lines to undo. */
+(function () { if (document.getElementById('tripsJs')) return; var s = document.createElement('script'); s.id = 'tripsJs'; s.src = 'trips.js?v=1'; document.body.appendChild(s); })();
