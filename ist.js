@@ -1,5 +1,6 @@
 /*
- * CK Stock Check · IST tab · ist.js · v3.0 · 15 Dec 2026
+ * CK Stock Check · IST tab · ist.js · v3.0.1 · 15 Dec 2026
+ * v3.0.1: fix "Ticket tmp… not found" — a piece saved while its line is still saving keeps its line.
  * Talks to Ist.gs v2.2 + IstContacts.gs + IstExtra.gs (v2.3 add-on) through the live-scan door (Api.gs).
  *
  * v3 = "done in seconds". Built around the paper register: every IST is a line — WHO · STORE · PIECE · next step.
@@ -44,7 +45,7 @@
   function norm(s) { return String(s || '').trim().toLowerCase(); }
   function tel(p) { return 'tel:' + String(p || '').replace(/[^\d+]/g, ''); }
   function idx() { try { return window.__ck && window.__ck.idx ? window.__ck.idx() : null; } catch (e) { return null; } }
-  function find(id) { for (var i = 0; i < S.t.length; i++) if (S.t[i].id === id) return S.t[i]; return null; }
+  function find(id) { id = TMP[id] || id; for (var i = 0; i < S.t.length; i++) if (S.t[i].id === id) return S.t[i]; return null; }
   function first(n) { return String(n || '').trim().split(' ')[0]; }
 
   // ---------- one IST = one register line
@@ -298,7 +299,7 @@
   // ---------- data (write): instant on the phone, sent in order in the background
   function saveQ() { ls(Q_KEY, Q.length ? JSON.stringify(Q) : null); ls(TMP_KEY, JSON.stringify(TMP)); }
   function enqueue(job) { Q.push(job); saveQ(); pump(); }
-  function fix(args) { return args.map(function (a) { if (a && typeof a === 'object') { a = JSON.parse(JSON.stringify(a)); if (a.id && TMP[a.id]) a.id = TMP[a.id]; } return a; }); }
+  function fix(args) { return args.map(function (a) { if (typeof a === 'string' && TMP[a]) return TMP[a]; if (a && typeof a === 'object') { a = JSON.parse(JSON.stringify(a)); if (a.id && TMP[a.id]) a.id = TMP[a.id]; } return a; }); }
   function pump() {
     if (PUMP || !Q.length) return;
     var j = Q[0]; if (j.err) return;
@@ -779,13 +780,12 @@
     else if (!String(D.them || '').trim()) D.msg = D.dir === 'OUT' ? 'Tap who receives it there.' : 'Tap who sent it.';
     if (D.msg) return draw();
     var t = D.id ? find(D.id) : null, type = D.dir === 'IN' ? 'WE' : 'THEY';
-    if (!t) t = localTicket(D.store, type === 'THEY' ? 'They requested' : 'We requested', D.them);
+    var isNew = !t; if (isNew) t = localTicket(D.store, type === 'THEY' ? 'They requested' : 'We requested', D.them);
     var piece = { n: 0, dir: D.dir, state: 'DONE', style: D.style, barcode: D.code, size: D.size, mrp: rs(D.mrp) || '', desc: D.desc || '', by: me(), at: Date.now(), who: D.them };
     var w = D.n ? waiting(t).filter(function (p) { return String(p.n) === String(D.n); })[0] : null;
     if (w) { for (var k in piece) if (k !== 'n') w[k] = piece[k] || w[k]; }
     else { piece.n = live(t).length + 100; t.pieces.push(piece); }
     if (D.them && String(t.them).indexOf(D.them) < 0) t.them = t.them ? t.them + ' · ' + D.them : D.them;
-    var isNew = !D.id;
     enqueue({ fn: 'istScan', by: me(), tmp: isNew ? t.id : '', label: (D.dir === 'OUT' ? 'Sent ' : 'Received ') + D.style + ' · ' + D.size,
       args: [{ dir: D.dir, id: isNew ? '' : t.id, n: w ? w.n : '', store: D.store, type: type, style: D.style, barcode: D.code, size: D.size, mrp: rs(D.mrp) || '', desc: D.desc || '', by: me(), them: D.them, force: false }] });
     var dir = D.dir, tid = t.id; D = null; WAIT = false; draw();
