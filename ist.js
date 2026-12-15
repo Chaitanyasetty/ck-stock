@@ -1,5 +1,8 @@
 /*
- * CK Stock Check · IST tab · ist.js · v3.0.1 · 15 Dec 2026
+ * CK Stock Check · IST tab · ist.js · v3.0.5 · 15 Dec 2026
+ * v3.0.5: a piece already RECEIVED from a store (even on a Done IST) now shows on Search for 3 days — the Ask button
+ *         reads "Received", the Ask card warns, and the hold note says it is with us — because that store's stock
+ *         list still counts it until the next upload. Warned, never blocked.
  * v3.0.4: any order works — a replacement of another style/size fills the piece that was asked for (line no longer
  *         stuck on “coming”); no dead end when the “For whom?” choice is skipped.
  * v3.0.3: error-proofing — a retried save keeps its line; Remove also clears saves stuck behind it; no Try again on a
@@ -52,6 +55,7 @@
   function idx() { try { return window.__ck && window.__ck.idx ? window.__ck.idx() : null; } catch (e) { return null; } }
   function find(id) { id = TMP[id] || id; for (var i = 0; i < S.t.length; i++) if (S.t[i].id === id) return S.t[i]; return null; }
   function first(n) { return String(n || '').trim().split(' ')[0]; }
+  function fresh(at) { var ms = Number(at) || Date.parse(at) || 0; return ms > 0 && Date.now() - ms < 3 * 864e5; }   // before the next stock upload
 
   // ---------- one IST = one register line
   function live(t) { return (t.pieces || []).filter(function (p) { return p.state !== 'CANCELLED'; }); }
@@ -140,6 +144,10 @@
     open().forEach(function (t) {
       if (norm(t.store) !== norm(store)) return;
       waiting(t).forEach(function (p) { if (p.style === style && String(p.size) === String(size)) hits.push({ id: t.id, by: p.reqBy || t.openedBy, at: p.reqAt || t.openedMs }); });
+    });
+    S.t.forEach(function (t) {                         // already received from this store — their stock list still counts it
+      if (t.status === 'CANCELLED' || norm(t.store) !== norm(store)) return;
+      got(t).forEach(function (p) { if (p.style === style && String(p.size) === String(size) && fresh(p.at)) hits.push({ id: t.id, by: p.by || t.openedBy, at: p.at, got: true }); });
     });
     return hits;
   }
@@ -395,7 +403,7 @@
       var b = pl.querySelector('.ist-ask');
       if (!b) { b = document.createElement('button'); b.type = 'button'; b.className = 'ist-ask'; pl.appendChild(b); }
       var on = inBask(x.store, x.style, x.size), a = askedFor(x.store, x.style, x.size), taken = !on && a.length && a.length >= Math.max(1, x.qty);
-      var cls = 'ist-ask' + (on ? ' on' : taken ? ' sw' : ''), txt = on ? '✓ Asked' : taken ? first(a[0].by) + ' asked' : 'Ask';
+      var cls = 'ist-ask' + (on ? ' on' : taken ? ' sw' : ''), txt = on ? '✓ Asked' : taken ? (a[0].got ? 'Received' : first(a[0].by) + ' asked') : 'Ask';
       if (b.className !== cls) b.className = cls;
       if (b.textContent !== txt) b.textContent = txt;
     });
@@ -406,11 +414,14 @@
     var out = $('out'), pan = out && out.querySelector('#pan'), sb = out && out.querySelector('.ptl b');
     var old = $('istHold'), style = sb ? sb.textContent.trim().toUpperCase() : '';
     var lines = [];
-    if (style) open().forEach(function (t) {
+    if (style) S.t.forEach(function (t) {
+      var shut = t.status !== 'OPEN';
+      if (t.status === 'CANCELLED' || (shut && !fresh(t.closedMs || t.openedMs))) return;
       var who = first(t.openedBy) || 'a teammate';
       live(t).forEach(function (p) {
         if (p.style !== style) return;
         if (p.dir === 'IN' && p.state === 'WAITING') lines.push('<b>' + esc(p.size) + '</b> · coming from ' + esc(t.store) + ' for ' + esc(who) + '’s customer');
+        else if (p.dir === 'IN' && shut) lines.push('<b>' + esc(p.size) + '</b> · received from ' + esc(t.store) + ' ' + esc(when(p.at)) + ' — with us now; ' + esc(t.store) + '’s count still shows it until the next upload');
         else if (p.dir === 'IN') lines.push('<b>' + esc(p.size) + '</b> · arrived for ' + esc(who) + '’s customer — keep it aside');
         else lines.push('<b>' + esc(p.size) + '</b> · sent to ' + esc(t.store) + ' — still in our count until the next stock upload');
       });
@@ -574,7 +585,9 @@
     BASK.items.forEach(function (i, k) {
       var a = askedFor(st, i.style, i.size);
       h += '<div class="pc"><i>↓</i><div class="x"><b>' + esc(i.style) + '</b> · ' + esc(i.size) + (rs(i.mrp) ? ' · ' + inr(rs(i.mrp)) : '') + '</div><button class="rm" data-a="unask" data-v="' + k + '">×</button></div>';
-      if (a.length) h += '<div class="pchk amb" style="margin:4px 0 6px">' + esc(first(a[0].by)) + ' already asked ' + esc(st) + ' for this at ' + esc(when(a[0].at)) + '. Ask only if they confirm one more piece.</div>';
+      if (a.length) h += '<div class="pchk amb" style="margin:4px 0 6px">' + (a[0].got
+        ? esc(first(a[0].by)) + ' already received this from ' + esc(st) + ' at ' + esc(when(a[0].at)) + ' — their stock list still shows it until the next upload'
+        : esc(first(a[0].by)) + ' already asked ' + esc(st) + ' for this at ' + esc(when(a[0].at))) + '. Ask only if they confirm one more piece.</div>';
     });
     h += '<div class="meta" style="margin:4px 0 0 20px">More sizes? <button class="edit" data-a="home">Search → Ask</button></div>';
     h += '<div class="q">1 · Call</div>' + (cs.length ? callChips(st, true) : '<div class="manual"><input class="f" id="ist-sphone" inputmode="tel" placeholder="Store phone (saved for everyone)"><button data-a="sphone">Call</button></div>');
