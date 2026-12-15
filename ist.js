@@ -1,5 +1,7 @@
 /*
  * CK Stock Check · IST tab · ist.js · v3.0.1 · 15 Dec 2026
+ * v3.0.3: error-proofing — a retried save keeps its line; Remove also clears saves stuck behind it; no Try again on a
+ *         line the sheet never got; no remove/cancel while a line is still saving.
  * v3.0.2: after a reopen with a save still waiting, the list now loads from the sheet (was blank).
  * v3.0.1: fix "Ticket tmp… not found" — a piece saved while its line is still saving keeps its line.
  * Talks to Ist.gs v2.2 + IstContacts.gs + IstExtra.gs (v2.3 add-on) through the live-scan door (Api.gs).
@@ -310,7 +312,7 @@
       PUMP = false;
       if (!r || !r.ok) {
         var again = (j.tries || 0) > 0;
-        if (again && ((r && r.dup) || (r && r.asked && norm(r.asked.by) === norm(j.by)))) return done(j, null);   // it did save before the signal dropped
+        if (again && ((r && r.dup) || (r && r.asked && norm(r.asked.by) === norm(j.by)))) return done(j, { id: r.dup || (r.asked && r.asked.id) || '' });   // it did save before the signal dropped
         j.err = (r && (r.message || r.error)) || 'Not saved.'; j.asked = r && r.asked || null; j.dup = !!(r && (r.dup || r.clash));
         saveQ(); if (VIEW) draw(); toast({ text: '⚠ Not saved — open IST to fix', bad: true }); return;
       }
@@ -337,7 +339,10 @@
     else if (a === 'force') { j.err = ''; j.args[0].force = true; }
     else if (a === 'drop') {
       Q.splice(i, 1);
-      if (j.tmp) S.t = S.t.filter(function (t) { return t.id !== j.tmp; });
+      if (j.tmp) {                                     // saves still waiting on this line can never go through either
+        S.t = S.t.filter(function (t) { return t.id !== j.tmp; });
+        Q = Q.filter(function (x) { return !x.args.some(function (a) { return a === j.tmp || (a && a.id === j.tmp); }); });
+      }
       saveQ(); load(true);
     }
     saveQ(); draw(); pump();
@@ -535,7 +540,7 @@
     var j = bad[0][0], i = bad[0][1];
     return '<div class="err"><b>Not saved:</b> ' + esc(j.label || '') + '<br>' + esc(j.err) +
       (j.asked ? '<br>Ask again only if ' + esc(j.args[0].store) + ' confirmed another piece.' : '') +
-      '<br>' + (j.asked || j.dup ? '<button data-a="qf" data-v="force" data-i="' + i + '">' + (j.asked ? 'Ask anyway' : 'Save anyway') + '</button>' : '<button data-a="qf" data-v="retry" data-i="' + i + '">Try again</button>') +
+      '<br>' + (/ticket tmp\w* not found/i.test(j.err) ? '' : j.asked || j.dup ? '<button data-a="qf" data-v="force" data-i="' + i + '">' + (j.asked ? 'Ask anyway' : 'Save anyway') + '</button>' : '<button data-a="qf" data-v="retry" data-i="' + i + '">Try again</button>') +
       '<button class="l" data-a="qf" data-v="drop" data-i="' + i + '">Remove it</button></div>';
   }
   function todayStrip() {
@@ -807,6 +812,7 @@
     draw(); toast({ text: t.status === 'CLOSED' ? '✓ Done · ' + first(t.openedBy) + ' · ' + t.store : '✓ Bill saved' });
   }
   function dropPiece(id, n) {
+    if (/^tmp/.test((find(id) || {}).id || '')) return toast({ text: 'Still saving — try again in a moment' });
     var t = find(id), p = t && t.pieces.filter(function (q) { return String(q.n) === String(n); })[0]; if (!p) return;
     var was = p.state;
     undoable('Piece removed', function () { p.state = 'CANCELLED'; }, function () { p.state = was; },
@@ -814,6 +820,7 @@
   }
   function cancelIst(id) {
     var t = find(id); if (!t) return;
+    if (/^tmp/.test(t.id)) return toast({ text: 'Still saving — try again in a moment' });
     undoable('IST cancelled', function () { t.status = 'CANCELLED'; OPEN_ID = ''; }, function () { t.status = 'OPEN'; },
       { fn: 'istCancel', by: me(), label: 'Cancel ' + id, args: [id, me()] });
   }
