@@ -1,5 +1,6 @@
 /*
- * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v1.1 · 15 Dec 2026
+ * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v1.2 · 15 Dec 2026
+ * v1.2: Book opens the Porter APP, not the website — Android app link; iPhone one-time Shortcut "Porter" (App Store page until then).
  * v1.1: a piece scanned OUT stays on Porter until a trip is booked after the scan, even if the IST already closed
  *       (scanned in + billed). New: "No trip needed" for when the other store collects or it's handed over in person.
  * Loaded by the small loader at the end of ist.js. Needs NOTHING new in Apps Script or the sheet:
@@ -210,10 +211,12 @@
     var h = '<div class="hd"><b>Porter</b><button type="button" data-a="refresh">' + (T.loading ? 'Loading…' : 'Refresh') + '</button></div>';
     if (T.err) h += '<div class="note bad">' + esc(T.err) + '</div>';
     if (!me()) h += '<div class="note">Open <b>IST</b> once and tap your name — bookings are saved under it.</div>';
+    h += scTip();
     h += dayStrip();
     var gs = groups();
     if (!gs.length) h += '<div class="empty">' + (T.at ? 'Nothing to move right now ✓<br>An IST appears here as soon as a size is asked or a piece is due.' : '<span class="spin"></span>Loading…') + '</div>';
     gs.forEach(function (g) { h += card(g); });
+    if (IOS && ls(SC_KEY) === '1') h += '<div class="row"><button class="lk" data-a="screset">Porter not opening? Reset the shortcut</button></div>';
     h += '<div class="foot">One trip per store: everything for that store goes in the same Porter. Pickup and drop happen in one trip. Keep the paper register too for now.</div>';
     el.innerHTML = h;
   }
@@ -256,6 +259,11 @@
     var b = e.target.closest('[data-a]'); if (!b) return;
     var a = b.getAttribute('data-a'), k = b.getAttribute('data-s'), g = k != null ? find(k) : null;
     if (a === 'refresh') { load(); return draw(); }
+    if (a === 'sc') { SCOPEN = true; return draw(); }
+    if (a === 'scx') { SCOPEN = false; return draw(); }
+    if (a === 'sctest') { try { window.location.href = 'shortcuts://run-shortcut?name=Porter'; } catch (e2) {} return; }
+    if (a === 'scok') { lsw(SC_KEY, '1'); SCOPEN = false; toast('✓ Book now opens the Porter app directly'); return draw(); }
+    if (a === 'screset') { lsw(SC_KEY, null); return draw(); }
     if (!g) return;
     if (a === 'book') { BOOK[k] = true; draw(); return porter(g); }
     if (a === 'reopen') return porter(g);
@@ -278,8 +286,35 @@
       'Ask for ' + (Object.keys(them).join(' / ') || 'the store manager') + (c ? ' ' + String(c.phone).replace(/\D/g, '').slice(-10) : '') + '\n' +
       'Garments for exchange — handle with care. ' + g.ts.map(function (x) { return x.t.id; }).join(', ');
   }
+  // ---------- open the Porter APP (not the website)
+  //  Android: app link straight into the Porter app (Play Store if not installed)
+  //  iPhone : the one-time Shortcut "Porter" opens the app directly; until it is set up, Porter's App Store page (tap Open)
+  var UA = navigator.userAgent || '';
+  var IOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), ANDROID = /Android/i.test(UA);
+  var SC_KEY = 'ck_porter_sc', AND_PKG = 'com.theporter.android.customerapp', IOS_ID = '1109398410';
+  function lsw(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+  function openPorter() {
+    var url = PORTER_URL;
+    if (ANDROID) url = 'intent://porter.in/#Intent;scheme=https;package=' + AND_PKG + ';S.browser_fallback_url=' + encodeURIComponent('https://play.google.com/store/apps/details?id=' + AND_PKG) + ';end';
+    else if (IOS) url = ls(SC_KEY) === '1' ? 'shortcuts://run-shortcut?name=Porter' : 'itms-apps://apps.apple.com/app/id' + IOS_ID;
+    try { window.location.href = url; } catch (e) {}
+  }
+  window.__openPorter = openPorter;
+  var SCOPEN = false;
+  function scTip() {
+    if (!IOS) return '';
+    if (ls(SC_KEY) === '1') return '';
+    if (!SCOPEN) return '<div class="note" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span>Book opens the App Store first. Make it <b>open the Porter app directly</b>, one time per phone.</span><button class="lk ink" data-a="sc" style="flex:none">Set up</button></div>';
+    return '<div class="gl card"><div class="k" style="margin-top:0">One-time setup · this iPhone</div>' +
+      '<div class="ln"><i>1</i><div>Open the <b>Shortcuts</b> app → tap <b>+</b></div></div>' +
+      '<div class="ln"><i>2</i><div><b>Add Action</b> → search <b>Open App</b> → tap it → choose <b>Porter</b></div></div>' +
+      '<div class="ln"><i>3</i><div>Tap the name at the top → rename it exactly <b>Porter</b> → Done</div></div>' +
+      '<div class="ln"><i>4</i><div>Come back here → <b>Test</b>. If Porter opens, tap <b>It works</b></div></div>' +
+      '<div style="display:flex;gap:8px"><button class="cta alt" data-a="sctest" style="flex:1">Test</button><button class="cta" data-a="scok" style="flex:1">It works</button></div>' +
+      '<div class="row"><button class="lk" data-a="scx">Later</button></div></div>';
+  }
   function porter(g) {
-    var text = tripNote(g), go = function () { try { window.location.href = T.set.porter || PORTER_URL; } catch (e) {} };
+    var text = tripNote(g), go = function () { openPorter(); };
     var done = function () { toast('✓ Trip note copied — paste it in Porter'); setTimeout(go, 500); };
     try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, function () { fallback(); done(); }); return; } } catch (e) {}
     fallback(); done();

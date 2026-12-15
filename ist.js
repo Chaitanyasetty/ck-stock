@@ -879,7 +879,7 @@
     var c = contactsOf(t.store).filter(function (x) { return norm(x.name) === norm(themOf(t)); })[0] || contactsOf(t.store)[0];
     var line = 'CK IST ' + (/^tmp/.test(t.id) ? '' : t.id + ' ') + '· ' + (S.set.store || 'CK') + ' → ' + t.store + ' · ' + Math.max(1, live(t).length) + ' pc' + (live(t).length > 1 ? 's' : '') +
       ' · ask for ' + (themOf(t) || 'the store manager') + (c ? ' ' + String(c.phone).replace(/\D/g, '').slice(-10) : '') + ' · exchange, handle with care';
-    var a = function () { try { window.location.href = S.set.porter || PORTER_URL; } catch (e) {} };
+    var a = function () { try { if (window.__openPorter) window.__openPorter(); else window.location.href = S.set.porter || PORTER_URL; } catch (e) {} };
     try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(line).then(function () { toast({ text: '✓ Trip note copied — paste it in Porter' }); setTimeout(a, 400); }, a); return; } } catch (e) {}
     copy(line); setTimeout(a, 400);
   }
@@ -900,4 +900,4 @@
 })();
 
 /* PORTER TAB LOADER · 15 Dec 2026 · loads trips.js (Porter tab + Health/Transfers switch). Delete these 2 lines to undo. */
-(function () { if (document.getElementById('tripsJs')) return; var s = document.createElement('script'); s.id = 'tripsJs'; s.src = 'trips.js?v=2'; document.body.appendChild(s); })();
+(function () { if (document.getElementById('tripsJs')) return; var s = document.createElement('script'); s.id = 'tripsJs'; s.src = 'trips.js?v=3'; document.body.appendChild(s); })();
