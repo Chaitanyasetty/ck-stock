@@ -1,5 +1,7 @@
 /*
  * CK Stock Check · IST tab · ist.js · v3.0.1 · 15 Dec 2026
+ * v3.0.4: any order works — a replacement of another style/size fills the piece that was asked for (line no longer
+ *         stuck on “coming”); no dead end when the “For whom?” choice is skipped.
  * v3.0.3: error-proofing — a retried save keeps its line; Remove also clears saves stuck behind it; no Try again on a
  *         line the sheet never got; no remove/cancel while a line is still saving.
  * v3.0.2: after a reopen with a save still waiting, the list now loads from the sheet (was blank).
@@ -465,13 +467,14 @@
   function setT(t) { D.id = t.id; D.store = t.store; if (!D.them) D.them = themOf(t); }
   function attach() {                                   // find the line this piece belongs to, by itself
     if (!D || !D.style) return;
-    if (D.id) { var t0 = find(D.id); if (t0 && D.dir === 'IN' && !D.n) { var p0 = waitMatch(t0); if (p0) D.n = p0.n; } return; }
+    // a different style / size than asked is a normal replacement: it fills the oldest piece still coming
+    if (D.id) { var t0 = find(D.id); if (t0 && D.dir === 'IN' && !D.n) { var p0 = waitMatch(t0) || waiting(t0)[0]; if (p0) D.n = p0.n; } return; }
     if (D.dir === 'IN') {
       var hits = [];
       open().forEach(function (t) { if (D.store && norm(t.store) !== norm(D.store)) return; var p = waitMatch(t); if (p) hits.push([t, p]); });
       if (hits.length === 1) { setT(hits[0][0]); D.n = hits[0][1].n; return; }
     }
-    var c = cands(); if (c.length === 1) setT(c[0]);
+    var c = cands(); if (c.length === 1) { setT(c[0]); if (D.dir === 'IN' && !D.n && waiting(c[0])[0]) D.n = waiting(c[0])[0].n; }
   }
   function take(code) {
     code = String(code || '').trim(); if (!code) return;
@@ -780,7 +783,8 @@
   }
   function saveScan() {
     D.msg = '';
-    if (!D.store) D.msg = 'Tap the store.';
+    if (D.id === null && cands().length) D.msg = 'Tap whose piece this is — or “New”.';
+    else if (!D.store) D.msg = 'Tap the store.';
     else if (!String(D.style || '').trim()) D.msg = 'Type the style code.';
     else if (!String(D.size || '').trim()) D.msg = 'Type the size.';
     else if (!String(D.them || '').trim()) D.msg = D.dir === 'OUT' ? 'Tap who receives it there.' : 'Tap who sent it.';
