@@ -1,27 +1,35 @@
 /*
- * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v1.2 · 15 Dec 2026
- * v1.2: Book opens the Porter APP, not the website — Android app link; iPhone one-time Shortcut "Porter" (App Store page until then).
- * v1.1: a piece scanned OUT stays on Porter until a trip is booked after the scan, even if the IST already closed
- *       (scanned in + billed). New: "No trip needed" for when the other store collects or it's handed over in person.
- * Loaded by the small loader at the end of ist.js. Needs NOTHING new in Apps Script or the sheet:
- * it reads the same IST list (istList) and saves a booking as a note on each IST (istInfo, already live).
+ * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v2.0 · 15 Dec 2026
+ * Loaded by the loader at the end of ist.js. Reads the IST list (istList); saves trips as notes on each IST (istInfo);
+ * bill copies go to Google Drive through PorterBills.gs (porterBill / porterBillGet).
  *
- *  · Porter tab: every open IST that still has a piece to move, grouped by store → one trip per store.
- *    Book = trip note copied (pickup, drop, pieces, who to ask for) + Porter opens.
- *    Paste the Porter tracking link (optional) → Save · booked → every IST of that store shows "Booked 18:40 · Ravi".
- *    Strip at the top = the evening check: sent today · received today · trips today · still to book.
- *  · Bottom bar: Transfers no longer has its own tab — Health has a Health | Transfers switch at the top.
- * Undo: delete the loader lines at the end of ist.js (the app is exactly as before).
+ *  URGENT (customer waiting): on top, with a timer — book within 10 min.
+ *  EVENING RUN: everything else, ONE trip per store, before the cut-off (start 8:30 pm · book by 9:00 pm).
+ *  A piece scanned OUT stays here until a trip is booked after the scan, even if its IST already closed.
+ *  TRIP = booking + fare + bill copy. DONE TODAY lists every trip; each needs its Porter bill (photo / screenshot / PDF).
+ *  CLAIM: one PDF — summary page + every bill copy — shared to the manager on WhatsApp.
+ *  Book opens the Porter APP (Android app link · iPhone one-time Shortcut "Porter", App Store page until then).
+ *  Bottom bar: Search · Health (Health | Transfers switch) · IST · Porter.
+ *
+ * Note tokens on an IST (one per " · " part of the Note):
+ *   Porter booked <ms> by <name> [U|E] ₹<fare> <link>      (older: "… by <name> <link>" / "… by <name> (no trip)")
+ *   Porter fare <ms> <rupees>  ·  Porter bill <ms> <driveId>  ·  Porter plan urgent|evening <ms>
+ * Undo: delete the loader lines at the end of ist.js.
  */
 (function () {
   if (window.__tripsLoaded) return; window.__tripsLoaded = true;
   var $ = function (id) { return document.getElementById(id); };
   var PORTER_URL = 'https://porter.in/';
+  var START = '20:30', CUT = '21:00';                 // evening run window (24 h clock)
+  var URGENT_MIN = 90;                                 // a fresh "we asked" for a customer counts as urgent for this long
+  var PDFLIB = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js';
   var T = { t: [], contacts: null, phones: {}, set: {}, at: 0, loading: false, err: '' };
-  var VIEW = false, BOOK = {}, LINK = {}, SAVING = {};
+  var VIEW = false, BOOK = {}, F = {}, SAVING = {}, OPEN = {}, TRIP = '', BUSY = '', CLAIM = null, PEND = null;
 
+  // ---------- helpers
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function ls(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function lsw(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
   function pin() { try { if (window.__ckPin && window.__ckPin()) return window.__ckPin(); } catch (e) {} return ls('ck_stock_pin'); }
   function me() { return ls('ck_ist_me'); }
   function call(fn, args) {
@@ -32,40 +40,98 @@
   function first(n) { return String(n || '').trim().split(' ')[0]; }
   function hm(ms) { var d = new Date(ms); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
   function sameDay(ms) { return !!ms && new Date(ms).toDateString() === new Date().toDateString(); }
-  function when(ms) { if (!ms) return ''; if (sameDay(ms)) return hm(ms); var d = new Date(ms); return d.getDate() + ' ' + 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[d.getMonth()] + ' ' + hm(ms); }
+  var MON = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+  function dayName(ms) { var d = new Date(ms); return 'Sun Mon Tue Wed Thu Fri Sat'.split(' ')[d.getDay()] + ' ' + d.getDate() + ' ' + MON[d.getMonth()]; }
+  function when(ms) { if (!ms) return ''; if (sameDay(ms)) return hm(ms); var d = new Date(ms); return d.getDate() + ' ' + MON[d.getMonth()] + ' ' + hm(ms); }
+  function inr(n) { return '₹' + Number(n || 0).toLocaleString('en-IN'); }
+  function rs(v) { var n = Number(String(v == null ? '' : v).replace(/[^\d.]/g, '')); return n > 0 ? Math.round(n) : 0; }
   function tel(p) { return 'tel:' + String(p || '').replace(/[^\d+]/g, ''); }
+  function clock(s) { var p = s.split(':'), d = new Date(); d.setHours(+p[0], +p[1], 0, 0); return d.getTime(); }
+  function ampm(s) { var p = s.split(':'), h = +p[0]; return ((h + 11) % 12 + 1) + ':' + p[1] + (h < 12 ? ' am' : ' pm'); }
   function live(t) { return (t.pieces || []).filter(function (p) { return p.state !== 'CANCELLED'; }); }
   function isWe(t) { return t.type !== 'They requested'; }
   function themOf(t) { var a = String(t.them || '').split(' · ').filter(Boolean); return a[a.length - 1] || ''; }
+  function waiting(t) { return live(t).filter(function (p) { return p.dir === 'IN' && p.state === 'WAITING'; }); }
 
-  // ---------- a booking is kept as a note on the IST: "Porter booked <ms> by <name> [link]"
-  function booking(t) {
-    var re = /Porter booked (\d{12,14}) by ([^·]+?)(?: (https?:\/\/[^\s·]+))?\s*(?=·|$)/g, m, last = null;
-    while ((m = re.exec(String(t.note || '')))) last = { at: Number(m[1]), by: m[2].trim(), link: m[3] || '' };
-    return last;
+  // ---------- the note on an IST, read as tokens
+  function tokens(t) {
+    if (t.__tk && t.__tk.note === t.note) return t.__tk;
+    var o = { note: t.note, book: [], bill: [], fare: [], plan: [] };
+    String(t.note || '').split(' · ').forEach(function (seg) {
+      seg = seg.trim(); var m;
+      if ((m = /^Porter booked (\d{12,14}) by (.+)$/.exec(seg))) {
+        var b = { at: +m[1], by: '', type: 'E', fare: 0, link: '', none: false }, r = ' ' + m[2] + ' ';
+        r = r.replace(/\s\(no trip\)\s/, function () { b.none = true; return ' '; });
+        r = r.replace(/\s(https?:\/\/\S+)\s/, function (_, l) { b.link = l; return ' '; });
+        r = r.replace(/\s₹(\d+)\s/, function (_, f) { b.fare = +f; return ' '; });
+        r = r.replace(/\s\[(U|E)\]\s/, function (_, y) { b.type = y; return ' '; });
+        b.by = r.trim(); o.book.push(b);
+      } else if ((m = /^Porter bill (\d{12,14}) ([\w-]{10,})$/.exec(seg))) o.bill.push({ at: +m[1], id: m[2] });
+      else if ((m = /^Porter fare (\d{12,14}) (\d+)$/.exec(seg))) o.fare.push({ at: +m[1], fare: +m[2] });
+      else if ((m = /^Porter plan (urgent|evening) (\d{12,14})$/.exec(seg))) o.plan.push({ p: m[1], at: +m[2] });
+    });
+    t.__tk = o; return o;
   }
-  // what still has to travel on this IST.
-  // v1.1: a piece scanned OUT stays here until a Porter trip is booked AFTER that scan — even when the IST
-  // is already closed (scanned in + billed) — because scanning is not the same as the piece leaving the store.
+  function booking(t) { var b = tokens(t).book; return b.length ? b.slice().sort(function (x, y) { return y.at - x.at; })[0] : null; }
+  function urgent(t) {
+    var pl = tokens(t).plan.slice().sort(function (x, y) { return y.at - x.at; })[0];
+    if (pl) return pl.p === 'urgent';
+    return t.status === 'OPEN' && isWe(t) && waiting(t).length > 0 && Date.now() - (t.openedMs || 0) < URGENT_MIN * 60000;
+  }
+  // what still has to travel on this IST (a piece scanned OUT needs a trip booked after its scan, even if the IST closed)
   function move(t) {
     var b = booking(t), bt = b ? b.at : 0, open = t.status === 'OPEN';
     var L = live(t), outs = L.filter(function (p) { return p.dir === 'OUT'; }), ins = L.filter(function (p) { return p.dir === 'IN'; });
-    var wait = ins.filter(function (p) { return p.state === 'WAITING'; });
-    var drop = outs.filter(function (p) { return p.state === 'DONE'; }).map(function (p) {
-      return { txt: p.style + ' · ' + p.size, state: (p.at || 0) > bt ? 'ready' : 'booked' };
-    });
+    var drop = outs.filter(function (p) { return p.state === 'DONE'; }).map(function (p) { return { txt: p.style + ' · ' + p.size, state: (p.at || 0) > bt ? 'ready' : 'booked' }; });
     if (open && isWe(t) && !outs.length) drop.push({ txt: 'Replacement (any style, same value)', state: 'to scan' });
-    var pick = open ? wait.map(function (p) { return { txt: p.style + ' · ' + p.size, state: 'coming' }; }) : [];
+    var pick = open ? waiting(t).map(function (p) { return { txt: p.style + ' · ' + p.size, state: 'coming' }; }) : [];
     if (open && !isWe(t) && !ins.length) pick.push({ txt: 'Their replacement', state: 'coming' });
-    var ready = drop.some(function (d) { return d.state === 'ready'; });
-    var pending = pick.length > 0 || drop.some(function (d) { return d.state === 'to scan'; });
+    var ready = drop.some(function (d) { return d.state === 'ready'; }), pending = pick.length > 0 || drop.some(function (d) { return d.state === 'to scan'; });
     var need = ready || (!b && pending);
-    var shown = !!b && ((open && pending) || (sameDay(b.at) && !/\(no trip\)/.test(b.by)));   // booked today: keep it on screen to track
+    var shown = !!b && open && pending;
     return { drop: drop, pick: pick, need: need, any: need || shown, booked: b };
   }
-  function recent(t) {                                 // open, or closed in the last 2 days (piece may still be on the counter)
-    if (t.status === 'OPEN') return true;
-    return t.status === 'CLOSED' && Date.now() - (t.closedMs || 0) < 2 * 864e5;
+  function recent(t) { return t.status === 'OPEN' || (t.status === 'CLOSED' && Date.now() - (t.closedMs || 0) < 2 * 864e5); }
+
+  // stores with something to move: { store, ts:[{t,mv}], urgent, since, booked }
+  function groups() {
+    var g = {}, order = [];
+    T.t.forEach(function (t) {
+      if (!recent(t) || /^tmp/.test(t.id)) return;
+      var mv = move(t); if (!mv.any) return;
+      var k = norm(t.store);
+      if (!g[k]) { g[k] = { k: k, store: t.store, ts: [] }; order.push(k); }
+      g[k].ts.push({ t: t, mv: mv });
+    });
+    return order.map(function (k) {
+      var x = g[k], need = x.ts.filter(function (y) { return y.mv.need; });
+      x.booked = need.length ? null : x.ts.map(function (y) { return y.mv.booked; }).filter(Boolean).sort(function (a, b) { return b.at - a.at; })[0] || null;
+      if (need.length) x.ts = need;
+      var u = x.ts.filter(function (y) { return urgent(y.t); });
+      x.urgent = !x.booked && u.length > 0;
+      x.since = u.length ? Math.min.apply(null, u.map(function (y) { return y.t.openedMs || Date.now(); })) : 0;
+      x.drops = 0; x.picks = 0; x.them = {};
+      x.ts.forEach(function (y) { x.drops += y.mv.drop.filter(function (d) { return d.state !== 'booked'; }).length; x.picks += y.mv.pick.length; if (themOf(y.t)) x.them[themOf(y.t)] = 1; });
+      return x;
+    });
+  }
+  // today's trips (from every IST that carries a booking today)
+  function trips() {
+    var by = {}, list = [];
+    T.t.forEach(function (t) {
+      if (t.status === 'CANCELLED') return;
+      var tk = tokens(t);
+      tk.book.forEach(function (b) {
+        if (b.none || !sameDay(b.at)) return;
+        var key = norm(t.store) + '|' + b.at, x = by[key];
+        if (!x) { x = by[key] = { key: key, at: b.at, store: t.store, by: b.by, type: b.type, fare: 0, link: '', bills: [], ids: [] }; list.push(x); }
+        if (b.fare) x.fare = b.fare; if (b.link) x.link = b.link;
+        if (x.ids.indexOf(t.id) < 0) x.ids.push(t.id);
+        tk.fare.forEach(function (f) { if (f.at === b.at) x.fare = f.fare; });
+        tk.bill.forEach(function (f) { if (f.at === b.at && x.bills.indexOf(f.id) < 0) x.bills.push(f.id); });
+      });
+    });
+    return list.sort(function (a, b) { return a.at - b.at; });
   }
   function contactsOf(store) {
     var out = [], seen = {}, k;
@@ -73,62 +139,63 @@
     for (k in T.phones) if (norm(k) === norm(store)) { var d2 = String(T.phones[k]).replace(/\D/g, '').slice(-10); if (!seen[d2]) out.push({ name: '', phone: T.phones[k] }); }
     return out;
   }
-  function groups() {
-    var g = {}, order = [];
-    T.t.forEach(function (t) {
-      if (!recent(t) || /^tmp/.test(t.id)) return;
-      var mv = move(t); if (!mv.any) return;
-      var k = norm(t.store);
-      if (!g[k]) { g[k] = { store: t.store, ts: [], booked: null }; order.push(k); }
-      g[k].ts.push({ t: t, mv: mv });
-    });
-    order.forEach(function (k) {                      // booked = nothing on this store's card still needs a trip
-      var need = g[k].ts.filter(function (x) { return x.mv.need; });
-      var bs = g[k].ts.map(function (x) { return x.mv.booked; }).filter(Boolean).sort(function (a, b) { return b.at - a.at; });
-      g[k].booked = !need.length ? bs[0] || null : null;
-      g[k].part = !!need.length && bs.length > 0;
-      if (need.length) g[k].ts = need;                 // book only what still needs a trip
-    });
-    return order.map(function (k) { return g[k]; }).sort(function (a, b) { return (a.booked ? 1 : 0) - (b.booked ? 1 : 0); });
-  }
 
   // ---------- styles
   var css = document.createElement('style');
   css.textContent =
-    '#vTrips .hd{display:flex;justify-content:space-between;align-items:center;margin:0 4px 12px}' +
-    '#vTrips .hd b{font-size:28px;font-weight:600;letter-spacing:-.03em;line-height:1}' +
-    '#vTrips .hd button{border:0;background:none;font:inherit;font-size:13px;color:var(--muted);cursor:pointer;padding:8px}' +
-    '#vTrips .gl{background:rgba(255,255,255,.62);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);border-radius:24px;box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 .5px rgba(255,255,255,.6),0 10px 30px rgba(22,21,20,.08)}' +
-    '#vTrips .day{display:flex;gap:4px;padding:6px;margin-bottom:14px}' +
-    '#vTrips .day div{flex:1;text-align:center;padding:8px 0;border-radius:18px}' +
-    '#vTrips .day b{display:block;font-size:21px;font-weight:600;letter-spacing:-.02em}#vTrips .day small{font-size:10.5px;color:var(--muted)}' +
-    '#vTrips .day div.red{background:var(--bad-bg)}#vTrips .day div.red b{color:var(--bad)}' +
-    '#vTrips .card{padding:18px;margin-bottom:10px}' +
+    '#vTrips .hd{display:flex;justify-content:space-between;align-items:baseline;margin:0 4px 12px}' +
+    '#vTrips .hd b{font-size:28px;font-weight:600;letter-spacing:-.03em;line-height:1}#vTrips .hd span{font-size:12px;color:var(--muted)}' +
+    '#vTrips .hd button{border:0;background:none;font:inherit;font-size:12px;color:var(--muted);cursor:pointer;padding:4px 0 4px 10px}' +
+    '#vTrips .gl{background:rgba(255,255,255,.66);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);border-radius:22px;box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 .5px rgba(255,255,255,.6),0 10px 30px rgba(22,21,20,.07)}' +
+    '#vTrips .day{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:5px;margin-bottom:6px}' +
+    '#vTrips .day div{text-align:center;padding:8px 0;border-radius:17px}' +
+    '#vTrips .day b{display:block;font-size:20px;font-weight:600;letter-spacing:-.02em}#vTrips .day small{font-size:10.5px;color:var(--muted)}' +
+    '#vTrips .day div.red{background:var(--bad-bg)}#vTrips .day div.red b,#vTrips .day div.red small{color:var(--bad)}' +
+    '#vTrips .day div.amb{background:var(--pot-bg)}#vTrips .day div.amb b,#vTrips .day div.amb small{color:var(--pot)}' +
+    '#vTrips .sh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:18px 6px 8px}' +
+    '#vTrips .sh b{font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}#vTrips .sh b.red{color:var(--bad)}' +
+    '#vTrips .sh span{font-size:12px;color:var(--muted)}' +
+    '#vTrips .card{padding:16px;margin-bottom:10px}' +
     '#vTrips .top{display:flex;justify-content:space-between;align-items:center;gap:8px}' +
-    '#vTrips .top b{font-size:20px;font-weight:600;letter-spacing:-.01em}' +
+    '#vTrips .top b{font-size:18px;font-weight:600;letter-spacing:-.01em}' +
     '#vTrips .tag{font-size:11px;font-weight:600;border-radius:999px;padding:4px 10px;white-space:nowrap;background:var(--pot-bg);color:var(--pot)}' +
-    '#vTrips .tag.ok{background:var(--ok-bg);color:var(--ok)}' +
-    '#vTrips .k{font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:14px 0 4px}' +
-    '#vTrips .ln{display:flex;gap:6px;font-size:14px;line-height:1.5;padding:1px 0}#vTrips .ln i{font-style:normal;width:14px;flex:none;color:var(--muted)}' +
+    '#vTrips .tag.ok{background:var(--ok-bg);color:var(--ok)}#vTrips .tag.red{background:var(--bad-bg);color:var(--bad)}' +
+    '#vTrips .k{font-size:10.5px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:12px 0 4px}' +
+    '#vTrips .ln{display:flex;gap:6px;font-size:13.5px;line-height:1.5;padding:1px 0}#vTrips .ln i{font-style:normal;width:14px;flex:none;color:var(--muted)}' +
     '#vTrips .ln span{color:var(--muted)}#vTrips .ln .w{color:var(--pot);font-weight:500}' +
-    '#vTrips .who{font-size:13px;color:var(--muted);margin-top:10px;line-height:1.5}' +
+    '#vTrips .who{font-size:12.5px;color:var(--muted);margin-top:8px;line-height:1.5}' +
     '#vTrips .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}' +
-    '#vTrips .chip{border:0;border-radius:999px;background:var(--ok-bg);color:var(--ok);font:inherit;font-size:14px;font-weight:600;padding:10px 14px;text-decoration:none;line-height:1.2}' +
-    '#vTrips .cta{display:block;width:100%;height:52px;border:0;border-radius:999px;background:var(--ink);color:#fff;font:inherit;font-size:15px;font-weight:600;margin-top:14px;cursor:pointer;text-align:center;line-height:52px;text-decoration:none;touch-action:manipulation}' +
-    '#vTrips .cta.alt{background:rgba(255,255,255,.85);color:var(--ink);box-shadow:inset 0 0 0 .5px rgba(22,21,20,.12)}' +
-    '#vTrips .cta:active{transform:scale(.97)}' +
-    '#vTrips input{width:100%;box-sizing:border-box;height:46px;border:0;border-radius:16px;background:rgba(255,255,255,.85);box-shadow:inset 0 0 0 .5px rgba(22,21,20,.12);padding:0 14px;font:inherit;font-size:15px;margin-top:10px;color:var(--ink)}' +
-    '#vTrips .row{display:flex;gap:16px;justify-content:center;margin-top:6px}' +
+    '#vTrips .chip{border:0;border-radius:999px;background:var(--ok-bg);color:var(--ok);font:inherit;font-size:13px;font-weight:600;padding:10px 14px;text-decoration:none;line-height:1.2}' +
+    '#vTrips .btns{display:flex;gap:6px;margin-top:12px}' +
+    '#vTrips .cta{display:block;width:100%;height:50px;border:0;border-radius:999px;background:var(--ink);color:#fff;font:inherit;font-size:15px;font-weight:600;cursor:pointer;text-align:center;line-height:50px;text-decoration:none;touch-action:manipulation}' +
+    '#vTrips .cta.alt{background:rgba(255,255,255,.9);color:var(--ink);box-shadow:inset 0 0 0 .5px rgba(22,21,20,.14)}' +
+    '#vTrips .cta.grn{background:var(--ok)}#vTrips .cta[disabled]{opacity:.45}' +
+    '#vTrips .cta:active,#vTrips .sm:active{transform:scale(.97)}' +
+    '#vTrips .row{display:flex;justify-content:space-between;align-items:center;gap:10px}' +
+    '#vTrips .lst{padding:2px 14px}#vTrips .it{padding:12px 0;border-bottom:1px solid rgba(22,21,20,.07)}#vTrips .it:last-child{border-bottom:0}' +
+    '#vTrips .it .n{font-size:14.5px;font-weight:600}#vTrips .it small{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}' +
+    '#vTrips .sm{flex:none;height:38px;border:0;border-radius:19px;padding:0 16px;background:var(--ink);color:#fff;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;touch-action:manipulation}' +
+    '#vTrips .sm.soft{background:var(--ok-bg);color:var(--ok)}#vTrips .sm.amb{background:var(--pot-bg);color:var(--pot)}' +
+    '#vTrips .amt{text-align:right;flex:none}#vTrips .amt b{display:block;font-size:14.5px}#vTrips .amt small{font-size:11px;font-weight:600;color:var(--ok)}#vTrips .amt small.no{color:var(--pot)}' +
+    '#vTrips .tog{display:flex;padding:3px;border-radius:999px;background:rgba(22,21,20,.06);margin-top:12px}' +
+    '#vTrips .tog button{flex:1;border:0;background:none;font:inherit;font-size:13px;font-weight:500;padding:9px 0;border-radius:999px;color:var(--muted);cursor:pointer}' +
+    '#vTrips .tog button.on{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.08)}' +
+    '#vTrips label.l{display:block;font-size:10.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:12px 0 0 4px}' +
+    '#vTrips input.f{width:100%;box-sizing:border-box;height:46px;border:0;border-radius:15px;background:rgba(255,255,255,.92);box-shadow:inset 0 0 0 .5px rgba(22,21,20,.14);padding:0 14px;font:inherit;font-size:16px;margin-top:6px;color:var(--ink)}' +
+    '#vTrips input.f:focus{outline:0;box-shadow:inset 0 0 0 1.5px var(--ink)}' +
+    '#vTrips .lks{display:flex;flex-wrap:wrap;gap:4px 16px;justify-content:center;margin-top:8px}' +
     '#vTrips .lk{background:none;border:0;padding:8px 0;font:inherit;font-size:13px;color:var(--muted);cursor:pointer;text-decoration:none}' +
     '#vTrips .lk.ink{color:var(--ink);font-weight:600}' +
-    '#vTrips .note{margin:0 0 12px;padding:11px 14px;border-radius:16px;font-size:13px;line-height:1.45;background:var(--pot-bg);color:var(--pot)}' +
-    '#vTrips .note.bad{background:var(--bad-bg);color:var(--bad)}' +
-    '#vTrips .empty{text-align:center;color:var(--muted);font-size:14px;padding:30px 10px;line-height:1.6}' +
+    '#vTrips .note{margin:0 0 10px;padding:11px 14px;border-radius:16px;font-size:13px;line-height:1.45;background:var(--pot-bg);color:var(--pot)}' +
+    '#vTrips .note.bad{background:var(--bad-bg);color:var(--bad)}#vTrips .note.ok{background:var(--ok-bg);color:var(--ok)}' +
+    '#vTrips .empty{text-align:center;color:var(--muted);font-size:13.5px;padding:18px 10px;line-height:1.6}' +
+    '#vTrips .tot{display:flex;justify-content:space-between;align-items:baseline;padding:12px 14px 2px}#vTrips .tot b{font-size:18px}' +
     '#vTrips .foot{font-size:12px;color:var(--muted);margin:16px 6px 0;line-height:1.5}' +
     '#hxSeg{display:flex;padding:3px;border-radius:999px;background:rgba(22,21,20,.05);margin:0 0 6px}' +
     '#hxSeg button{flex:1;border:0;background:none;font:inherit;font-size:13px;font-weight:500;padding:9px 0;border-radius:999px;color:var(--muted);cursor:pointer}' +
     '#hxSeg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}' +
-    '#seg [data-v=vTransfers]{display:none!important}';
+    '#seg [data-v=vTransfers]{display:none!important}' +
+    '#seg [data-v=vTrips]{position:relative}#seg [data-v=vTrips][data-n]:after{content:attr(data-n);position:absolute;top:2px;left:calc(50% + 6px);min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:8px;background:var(--bad);color:#fff;font-size:10px;font-weight:600;line-height:16px;letter-spacing:0;text-align:center}';
   document.head.appendChild(css);
 
   // ---------- mount: Porter tab + Health | Transfers switch
@@ -136,13 +203,15 @@
     var seg = $('seg'), anchor = $('vIst') || $('vTransfers');
     if (!seg || !anchor) return false;
     if ($('vTrips')) return true;
-    if (!$('vIst') && !mount.late) return false;      // give the IST tab the chance to go in first
+    if (!$('vIst') && !mount.late) return false;
     var b = document.createElement('button');
     b.type = 'button'; b.setAttribute('data-v', 'vTrips');
     b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>Porter';
     seg.querySelector('div').appendChild(b);
     var sec = document.createElement('section'); sec.id = 'vTrips'; sec.className = 'hide';
     anchor.parentNode.insertBefore(sec, anchor.nextSibling);
+    var fi = document.createElement('input'); fi.type = 'file'; fi.id = 'tripFile'; fi.accept = 'image/*,application/pdf'; fi.style.display = 'none';
+    document.body.appendChild(fi); fi.addEventListener('change', onFile);
     seg.addEventListener('click', function (e) {
       var t = e.target.closest('button'); if (!t) return;
       VIEW = t.getAttribute('data-v') === 'vTrips';
@@ -157,20 +226,16 @@
       setTimeout(hx, 0);
     });
     sec.addEventListener('click', onClick);
-    sec.addEventListener('input', function (e) { var s = e.target.getAttribute('data-s'); if (s != null) LINK[s] = e.target.value; });
-    // Health | Transfers switch (Transfers keeps its own screen, reached from Health)
+    sec.addEventListener('input', function (e) { var f = e.target.getAttribute('data-f'); if (f) F[f] = e.target.value; });
     var hs = document.createElement('div'); hs.id = 'hxSeg'; hs.className = 'hide';
     hs.innerHTML = '<button type="button" data-x="vHealth">Health</button><button type="button" data-x="vTransfers">Transfers</button>';
     var vh = $('vHealth'); if (vh) vh.parentNode.insertBefore(hs, vh);
-    hs.addEventListener('click', function (e) {
-      var x = e.target.closest('[data-x]'); if (!x) return;
-      var tb = seg.querySelector('[data-v=' + x.getAttribute('data-x') + ']'); if (tb) tb.click();
-    });
+    hs.addEventListener('click', function (e) { var x = e.target.closest('[data-x]'); if (!x) return; var tb = seg.querySelector('[data-v=' + x.getAttribute('data-x') + ']'); if (tb) tb.click(); });
     ['vHealth', 'vTransfers'].forEach(function (id) { var el = $(id); if (el) try { new MutationObserver(hx).observe(el, { attributes: true, attributeFilter: ['class'] }); } catch (e) {} });
-    hx();
+    hx(); load();
     return true;
   }
-  function hx() {                                     // keep the Health tab lit while Transfers shows
+  function hx() {
     var hs = $('hxSeg'), h = $('vHealth'), t = $('vTransfers'), seg = $('seg'); if (!hs || !h || !t || !seg) return;
     var onH = !h.classList.contains('hide'), onT = !t.classList.contains('hide');
     hs.classList.toggle('hide', !(onH || onT));
@@ -187,112 +252,125 @@
       T.loading = false;
       if (!r || !r.ok) { T.err = (r && (r.message || r.error)) || 'No answer from the sheet.'; if (VIEW) draw(); return; }
       T.err = ''; T.t = r.tickets || []; T.contacts = r.contacts || null; T.phones = r.phones || {}; T.set = r.settings || {}; T.at = Date.now();
-      if (VIEW && !typing()) draw();
-    }, function () { T.loading = false; T.err = navigator.onLine === false ? '📵 No internet. Porter needs signal.' : 'Could not reach the sheet. Pull down or tap Refresh.'; if (VIEW) draw(); });
+      badge(); if (VIEW && !typing()) draw();
+    }, function () { T.loading = false; T.err = navigator.onLine === false ? '📵 No internet. Porter needs signal.' : 'Could not reach the sheet. Tap Refresh.'; if (VIEW) draw(); });
   }
   function typing() { var a = document.activeElement; return !!(a && a.tagName === 'INPUT' && $('vTrips') && $('vTrips').contains(a)); }
-  setInterval(function () { if (VIEW && !document.hidden && !typing() && Date.now() - T.at > 30000) load(); }, 10000);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden && VIEW) load(); });
+  setInterval(function () { if (document.hidden || typing() || BUSY) return; if (Date.now() - T.at > (VIEW ? 30000 : 120000)) load(); else if (VIEW) draw(); }, 15000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) load(); });
+  function badge() {                                   // red count on the Porter tab: urgent now, or the evening run once it is due
+    var b = document.querySelector('#seg [data-v=vTrips]'); if (!b) return;
+    var gs = groups(), u = gs.filter(function (g) { return g.urgent; }).length, ev = gs.filter(function (g) { return !g.urgent && !g.booked; }).length;
+    var n = u + (Date.now() >= clock(START) ? ev : 0);
+    if (n) b.setAttribute('data-n', n > 9 ? '9+' : String(n)); else b.removeAttribute('data-n');
+  }
 
   // ---------- drawing
-  function dayStrip() {
-    var sent = 0, got = 0, trips = {}, open = 0;
-    T.t.forEach(function (t) {
-      if (t.status === 'CANCELLED') return;
-      live(t).forEach(function (p) { if (p.state === 'DONE' && sameDay(p.at)) { if (p.dir === 'OUT') sent++; else got++; } });
-      var re = /Porter booked (\d{12,14}) by [^·]*?(\(no trip\))?\s*(?=·|https?:|$)/g, m; while ((m = re.exec(String(t.note || '')))) if (!m[2] && sameDay(Number(m[1]))) trips[norm(t.store) + m[1].slice(0, 9)] = 1;
-    });
-    groups().forEach(function (g) { if (!g.booked) open++; });
-    return '<div class="gl day"><div><b>' + sent + '</b><small>Sent today</small></div><div><b>' + got + '</b><small>Received</small></div>' +
-      '<div><b>' + Object.keys(trips).length + '</b><small>Trips today</small></div><div class="' + (open ? 'red' : '') + '"><b>' + open + '</b><small>To book</small></div></div>';
-  }
   function draw() {
     var el = $('vTrips'); if (!el) return;
-    var h = '<div class="hd"><b>Porter</b><button type="button" data-a="refresh">' + (T.loading ? 'Loading…' : 'Refresh') + '</button></div>';
+    var gs = groups(), urg = gs.filter(function (g) { return g.urgent; }), eve = gs.filter(function (g) { return !g.urgent && !g.booked; }), way = gs.filter(function (g) { return g.booked; });
+    var tr = trips(), spent = tr.reduce(function (s, x) { return s + (x.fare || 0); }, 0), now = Date.now();
+    var h = '<div class="hd"><b>Porter</b><span>' + esc(dayName(now)) + ' · ' + hm(now) + '<button type="button" data-a="refresh">' + (T.loading ? 'Loading…' : 'Refresh') + '</button></span></div>';
     if (T.err) h += '<div class="note bad">' + esc(T.err) + '</div>';
-    if (!me()) h += '<div class="note">Open <b>IST</b> once and tap your name — bookings are saved under it.</div>';
+    if (!me()) h += '<div class="note">Open <b>IST</b> once and tap your name. Trips are saved under it.</div>';
     h += scTip();
-    h += dayStrip();
-    var gs = groups();
-    if (!gs.length) h += '<div class="empty">' + (T.at ? 'Nothing to move right now ✓<br>An IST appears here as soon as a size is asked or a piece is due.' : '<span class="spin"></span>Loading…') + '</div>';
-    gs.forEach(function (g) { h += card(g); });
-    if (IOS && ls(SC_KEY) === '1') h += '<div class="row"><button class="lk" data-a="screset">Porter not opening? Reset the shortcut</button></div>';
-    h += '<div class="foot">One trip per store: everything for that store goes in the same Porter. Pickup and drop happen in one trip. Keep the paper register too for now.</div>';
+    var late = now >= clock(CUT), due = now >= clock(START);
+    h += '<div class="gl day"><div class="' + (urg.length ? 'red' : '') + '"><b>' + urg.length + '</b><small>Urgent</small></div>' +
+      '<div class="' + (eve.length && late ? 'red' : eve.length && due ? 'amb' : '') + '"><b>' + eve.length + '</b><small>Evening run</small></div>' +
+      '<div><b>' + tr.length + '</b><small>Trips today</small></div><div><b>' + (spent ? inr(spent) : '—') + '</b><small>Spent</small></div></div>';
+    if (urg.length) {
+      h += '<div class="sh"><b class="red">Urgent · customer waiting</b><span>book within 10 min</span></div>';
+      urg.forEach(function (g) { h += card(g, true); });
+    }
+    h += '<div class="sh"><b>Evening run · book by ' + ampm(CUT) + '</b><span>' + (eve.length ? eve.length + ' store' + (eve.length > 1 ? 's' : '') + ' · ' + pcs(eve) + ' pcs' : '') + '</span></div>';
+    if (eve.length && late) h += '<div class="note bad">Past ' + ampm(CUT) + ': book the evening run now, one trip per store.</div>';
+    else if (eve.length && due) h += '<div class="note">Evening run time: book one Porter per store before ' + ampm(CUT) + '.</div>';
+    if (eve.length) h += eve.map(function (g) { return BOOK[g.k] || OPEN[g.k] ? card(g, false) : rowCard(g); }).join('');
+    else h += '<div class="gl empty">' + (T.at ? 'Nothing waiting for the evening run ✓' : 'Loading…') + '</div>';
+    if (way.length) {
+      h += '<div class="sh"><b>On the way</b><span>booked · waiting to arrive</span></div>';
+      h += '<div class="gl lst">' + way.map(function (g) {
+        return '<div class="it row"><div><span class="n">' + esc(g.store) + '</span><small>Booked ' + esc(when(g.booked.at)) + ' · ' + esc(first(g.booked.by)) + ' · ' + (g.picks ? g.picks + ' pc coming back' : 'on the way') + '</small></div>' +
+          (g.booked.link ? '<a class="sm soft" style="line-height:38px;text-decoration:none" href="' + esc(g.booked.link) + '" target="_blank" rel="noopener">Track</a>' : '') + '</div>';
+      }).join('') + '</div>';
+    }
+    h += doneToday(tr);
+    h += '<div class="foot">Urgent: customer waiting, book within 10 min. Everything else goes on the evening run, one Porter per store. No bill copy, no claim.</div>';
+    if (IOS && ls(SC_KEY) === '1') h += '<div class="lks"><button class="lk" data-a="screset">Porter not opening? Reset the shortcut</button></div>';
     el.innerHTML = h;
+    badge();
   }
-  function card(g) {
-    var k = norm(g.store), drop = [], pick = [], who = {}, them = {};
+  function pcs(list) { return list.reduce(function (s, g) { return s + g.drops + g.picks; }, 0); }
+  function rowCard(g) {
+    return '<div class="gl card" style="padding:12px 14px"><div class="row"><div style="min-width:0;cursor:pointer" data-a="open" data-k="' + esc(g.k) + '"><span style="font-size:15px;font-weight:600">' + esc(g.store) + '</span>' +
+      '<small style="display:block;font-size:12px;color:var(--muted);margin-top:2px">' + summary(g) + ' ›</small></div>' +
+      '<button class="sm" data-a="book" data-k="' + esc(g.k) + '">Book</button></div></div>';
+  }
+  function summary(g) {
+    var a = []; if (g.drops) a.push('↑ ' + g.drops + ' drop' + (g.drops > 1 ? 's' : '')); if (g.picks) a.push('↓ ' + g.picks + ' pick-up' + (g.picks > 1 ? 's' : ''));
+    var th = Object.keys(g.them); if (th.length) a.push(esc(th.join(', ')));
+    return a.join(' · ') || 'to move';
+  }
+  function card(g, isUrg) {
+    var mins = isUrg ? Math.max(0, Math.round((Date.now() - g.since) / 60000)) : 0;
+    var h = '<div class="gl card"><div class="top"><b>' + esc(g.store) + '</b>' +
+      (isUrg ? '<span class="tag red">Waiting ' + (mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min') + '</span>' : '<span class="tag">Evening run</span>') + '</div>';
+    var drop = [], pick = [], who = {};
     g.ts.forEach(function (x) {
-      x.mv.drop.forEach(function (d) { drop.push([d, x.t]); });
+      x.mv.drop.forEach(function (d) { if (d.state !== 'booked') drop.push(d); });
       x.mv.pick.forEach(function (p) { pick.push([p, x.t]); });
       if (x.t.openedBy) who[first(x.t.openedBy)] = 1;
-      if (themOf(x.t)) them[themOf(x.t)] = 1;
     });
-    var h = '<div class="gl card"><div class="top"><b>' + esc(g.store) + '</b>' +
-      (g.booked ? '<span class="tag ok">' + (/\(no trip\)/.test(g.booked.by) ? 'No trip · ' : 'Booked ') + esc(when(g.booked.at)) + ' · ' + esc(first(g.booked.by)) + '</span>' : '<span class="tag">' + (g.part ? 'New piece · book again' : 'To book') + '</span>') + '</div>';
-    if (drop.length) h += '<div class="k">Drop at ' + esc(g.store) + '</div>' + drop.map(function (x) { return '<div class="ln"><i>↑</i><div>' + esc(x[0].txt) + ' <span class="' + (x[0].state === 'booked' ? '' : 'w') + '">· ' + ({ ready: 'scanned out · waiting for Porter', booked: 'on Porter', 'to scan': 'scan in IST before handing over' }[x[0].state]) + '</span></div></div>'; }).join('');
-    if (pick.length) h += '<div class="k">Pick up for us</div>' + pick.map(function (x) { return '<div class="ln"><i>↓</i><div>' + esc(x[0].txt) + ' <span class="w">· ' + esc(x[0].state) + '</span></div></div>'; }).join('');
-    h += '<div class="who">For ' + esc(Object.keys(who).join(', ') || '—') + (Object.keys(them).length ? ' · ask for ' + esc(Object.keys(them).join(', ')) : '') + ' · ' + g.ts.length + ' IST</div>';
+    if (drop.length) h += '<div class="k">Drop at ' + esc(g.store) + '</div>' + drop.map(function (d) { return '<div class="ln"><i>↑</i><div>' + esc(d.txt) + ' <span class="w">· ' + (d.state === 'ready' ? 'scanned out, waiting for Porter' : 'scan in IST before handing over') + '</span></div></div>'; }).join('');
+    if (pick.length) h += '<div class="k">Pick up for us</div>' + pick.map(function (x) { return '<div class="ln"><i>↓</i><div>' + esc(x[0].txt) + ' <span>· for ' + esc(first(x[1].openedBy) || 'us') + '’s customer</span></div></div>'; }).join('');
+    var th = Object.keys(g.them);
+    h += '<div class="who">' + (th.length ? 'Ask for ' + esc(th.join(', ')) + ' · ' : '') + g.ts.length + ' IST · ' + esc(g.ts.map(function (x) { return x.t.id; }).join(', ')) + '</div>';
     var cs = contactsOf(g.store);
     if (cs.length) h += '<div class="chips">' + cs.slice(0, 4).map(function (c) { return '<a class="chip" href="' + esc(tel(c.phone)) + '">📞 ' + esc(c.name || 'Store') + '</a>'; }).join('') + '</div>';
-    if (g.booked) {
-      h += (g.booked.link ? '<a class="cta alt" href="' + esc(g.booked.link) + '" target="_blank" rel="noopener">Track Porter</a>' : '') +
-        '<div class="row"><button class="lk" data-a="book" data-s="' + esc(k) + '">Book again</button>' + (g.booked.link ? '' : '<button class="lk" data-a="addlink" data-s="' + esc(k) + '">+ Add tracking link</button>') + '</div>';
-      if (BOOK[k]) h += linkBox(k);
-    } else if (BOOK[k]) {
-      h += linkBox(k);
-    } else {
-      h += '<button class="cta" data-a="book" data-s="' + esc(k) + '">🛵 Book Porter</button>' +
-        '<div class="row"><button class="lk" data-a="notrip" data-s="' + esc(k) + '">No trip needed (they collected / handed over)</button></div>';
-    }
+    if (BOOK[g.k]) h += bookBox(g, isUrg);
+    else h += '<div class="btns"><button class="cta" data-a="book" data-k="' + esc(g.k) + '">' + (isUrg ? 'Book now' : '🛵 Book Porter') + '</button></div>' +
+      '<div class="lks"><button class="lk" data-a="plan" data-v="' + (isUrg ? 'evening' : 'urgent') + '" data-k="' + esc(g.k) + '">' + (isUrg ? 'Not urgent · move to evening run' : 'Customer waiting · make urgent') + '</button>' +
+      '<button class="lk" data-a="notrip" data-k="' + esc(g.k) + '">No trip needed</button>' + (!isUrg ? '<button class="lk" data-a="close" data-k="' + esc(g.k) + '">Close</button>' : '') + '</div>';
     return h + '</div>';
   }
-  function linkBox(k) {
-    return '<input data-s="' + esc(k) + '" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="Paste Porter tracking link (optional)" value="' + esc(LINK[k] || '') + '">' +
-      '<button class="cta" data-a="save" data-s="' + esc(k) + '">' + (SAVING[k] ? 'Saving…' : 'Save · booked') + '</button>' +
-      '<div class="row"><button class="lk ink" data-a="reopen" data-s="' + esc(k) + '">Open Porter again</button><button class="lk" data-a="nobook" data-s="' + esc(k) + '">Not booked</button></div>';
+  function bookBox(g, isUrg) {
+    var k = g.k, ty = F['ty' + k] || (isUrg ? 'U' : 'E');
+    return '<div class="tog"><button type="button" data-a="ty" data-v="U" data-k="' + esc(k) + '" class="' + (ty === 'U' ? 'on' : '') + '">Urgent</button><button type="button" data-a="ty" data-v="E" data-k="' + esc(k) + '" class="' + (ty === 'E' ? 'on' : '') + '">Evening run</button></div>' +
+      '<label class="l" for="fa' + esc(k) + '">Fare (from Porter) · can add later</label><input class="f" id="fa' + esc(k) + '" data-f="fa' + esc(k) + '" inputmode="numeric" placeholder="₹" value="' + esc(F['fa' + k] || '') + '">' +
+      '<label class="l" for="lk' + esc(k) + '">Tracking link · optional</label><input class="f" id="lk' + esc(k) + '" data-f="lk' + esc(k) + '" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="Paste Porter tracking link" value="' + esc(F['lk' + k] || '') + '">' +
+      '<div class="btns"><button class="cta" data-a="save" data-k="' + esc(k) + '">' + (SAVING[k] ? 'Saving…' : 'Save trip' + (rs(F['fa' + k]) ? ' · ' + inr(rs(F['fa' + k])) : '')) + '</button></div>' +
+      '<div class="lks"><button class="lk ink" data-a="reopen" data-k="' + esc(k) + '">Open Porter again</button><button class="lk" data-a="unbook" data-k="' + esc(k) + '">Not booked</button></div>';
+  }
+  function doneToday(tr) {
+    var h = '<div class="sh"><b>Done today · for claim</b><span>' + (tr.length ? tr.length + ' trip' + (tr.length > 1 ? 's' : '') : '') + '</span></div>';
+    if (!tr.length) return h + '<div class="gl empty">No trips yet today.</div>';
+    var missB = tr.filter(function (x) { return !x.bills.length; }).length, missF = tr.filter(function (x) { return !x.fare; }).length;
+    h += '<div class="gl lst">' + tr.map(function (x) {
+      var open = TRIP === x.key, busy = BUSY === x.key;
+      var s = '<div class="it"><div class="row" data-a="trip" data-v="' + esc(x.key) + '" style="cursor:pointer"><div style="min-width:0"><span class="n">' + esc(x.store) + '</span><small>' + hm(x.at) + ' · ' + (x.type === 'U' ? 'Urgent' : 'Evening') + ' · ' + esc(first(x.by)) + '</small></div>' +
+        '<div class="amt"><b>' + (x.fare ? inr(x.fare) : '<span style="color:var(--pot)">₹ —</span>') + '</b><small class="' + (x.bills.length ? '' : 'no') + '">' + (busy ? 'Uploading…' : x.bills.length ? 'Bill ✓' + (x.bills.length > 1 ? ' ×' + x.bills.length : '') : '+ Add bill') + '</small></div></div>';
+      if (open) {
+        s += (!x.fare ? '<label class="l" for="tf' + esc(x.key) + '">Fare (from the Porter bill)</label><div class="row" style="gap:6px"><input class="f" id="tf' + esc(x.key) + '" data-f="tf' + esc(x.key) + '" inputmode="numeric" placeholder="₹" value="' + esc(F['tf' + x.key] || '') + '" style="flex:1"><button class="sm" data-a="fare" data-v="' + esc(x.key) + '" style="height:46px;margin-top:6px">Save</button></div>' : '') +
+          '<div class="btns"><button class="cta ' + (x.bills.length ? 'alt' : '') + '" data-a="bill" data-v="' + esc(x.key) + '">' + (busy ? 'Uploading…' : x.bills.length ? '+ Add another page' : 'Attach Porter bill') + '</button></div>' +
+          '<div class="lks">' + (x.link ? '<a class="lk ink" href="' + esc(x.link) + '" target="_blank" rel="noopener">Track</a>' : '') + (x.fare ? '<button class="lk" data-a="refare" data-v="' + esc(x.key) + '">Change fare</button>' : '') + '<span class="lk" style="cursor:default">' + esc(x.ids.join(', ')) + '</span></div>';
+        if (x.fare && F['refare' + x.key]) s += '<div class="row" style="gap:6px"><input class="f" data-f="tf' + esc(x.key) + '" inputmode="numeric" placeholder="₹" value="' + esc(F['tf' + x.key] || x.fare) + '" style="flex:1"><button class="sm" data-a="fare" data-v="' + esc(x.key) + '" style="height:46px;margin-top:6px">Save</button></div>';
+      }
+      return s + '</div>';
+    }).join('') + '<div class="tot"><span style="font-size:13px;font-weight:600">' + tr.length + ' trip' + (tr.length > 1 ? 's' : '') + ' · ' + (tr.length - missB) + ' of ' + tr.length + ' bills</span><b>' + inr(tr.reduce(function (s, x) { return s + (x.fare || 0); }, 0)) + '</b></div></div>';
+    if (missB || missF) h += '<div class="note" style="margin-top:10px">' + (missB ? missB + ' bill' + (missB > 1 ? 's' : '') + ' missing' : '') + (missB && missF ? ' · ' : '') + (missF ? missF + ' fare' + (missF > 1 ? 's' : '') + ' missing' : '') + ' — tap the trip to add. The claim PDF needs every bill.</div>';
+    if (CLAIM && CLAIM.day === new Date().toDateString() && CLAIM.n === tr.length) {
+      h += '<div class="note ok" style="margin-top:10px">✓ ' + esc(CLAIM.file.name) + ' · ' + CLAIM.pages + ' pages ready</div>' +
+        '<div class="btns"><button class="cta grn" data-a="share">Send to manager</button><a class="cta alt" style="flex:none;width:auto;padding:0 18px" href="' + esc(CLAIM.url) + '" download="' + esc(CLAIM.file.name) + '" target="_blank">Save PDF</a></div>';
+    } else {
+      h += '<div class="btns"><button class="cta" data-a="claim"' + (missB || missF || BUSY ? ' disabled' : '') + '>' + (BUSY === 'claim' ? 'Making the PDF…' : 'Make claim PDF · ' + tr.length + ' bill' + (tr.length > 1 ? 's' : '')) + '</button></div>';
+    }
+    return h;
   }
 
-  // ---------- taps
-  function find(k) { var gs = groups(); for (var i = 0; i < gs.length; i++) if (norm(gs[i].store) === k) return gs[i]; return null; }
-  function onClick(e) {
-    var b = e.target.closest('[data-a]'); if (!b) return;
-    var a = b.getAttribute('data-a'), k = b.getAttribute('data-s'), g = k != null ? find(k) : null;
-    if (a === 'refresh') { load(); return draw(); }
-    if (a === 'sc') { SCOPEN = true; return draw(); }
-    if (a === 'scx') { SCOPEN = false; return draw(); }
-    if (a === 'sctest') { try { window.location.href = 'shortcuts://run-shortcut?name=Porter'; } catch (e2) {} return; }
-    if (a === 'scok') { lsw(SC_KEY, '1'); SCOPEN = false; toast('✓ Book now opens the Porter app directly'); return draw(); }
-    if (a === 'screset') { lsw(SC_KEY, null); return draw(); }
-    if (!g) return;
-    if (a === 'book') { BOOK[k] = true; draw(); return porter(g); }
-    if (a === 'reopen') return porter(g);
-    if (a === 'addlink') { BOOK[k] = true; return draw(); }
-    if (a === 'nobook') { BOOK[k] = false; return draw(); }
-    if (a === 'save') return save(g, k);
-    if (a === 'notrip') { LINK[k] = ''; return save(g, k, true); }
-  }
-  function tripNote(g) {
-    var ours = T.set.store || 'CK Sarath City', drop = [], pick = [], them = {};
-    g.ts.forEach(function (x) {
-      x.mv.drop.forEach(function (d) { if (d.state !== 'booked') drop.push(d.txt); });
-      x.mv.pick.forEach(function (p) { pick.push(p.txt); });
-      if (themOf(x.t)) them[themOf(x.t)] = 1;
-    });
-    var c = contactsOf(g.store).filter(function (x) { return them[x.name]; })[0] || contactsOf(g.store)[0];
-    return 'CK IST · ' + ours + ' ⇄ ' + g.store + '\n' +
-      (drop.length ? 'Drop: ' + drop.length + ' pc' + (drop.length > 1 ? 's' : '') + '\n' : '') +
-      (pick.length ? 'Pick up & bring back: ' + pick.length + ' pc' + (pick.length > 1 ? 's' : '') + '\n' : '') +
-      'Ask for ' + (Object.keys(them).join(' / ') || 'the store manager') + (c ? ' ' + String(c.phone).replace(/\D/g, '').slice(-10) : '') + '\n' +
-      'Garments for exchange — handle with care. ' + g.ts.map(function (x) { return x.t.id; }).join(', ');
-  }
-  // ---------- open the Porter APP (not the website)
-  //  Android: app link straight into the Porter app (Play Store if not installed)
-  //  iPhone : the one-time Shortcut "Porter" opens the app directly; until it is set up, Porter's App Store page (tap Open)
+  // ---------- open the Porter APP
   var UA = navigator.userAgent || '';
   var IOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), ANDROID = /Android/i.test(UA);
-  var SC_KEY = 'ck_porter_sc', AND_PKG = 'com.theporter.android.customerapp', IOS_ID = '1109398410';
-  function lsw(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+  var SC_KEY = 'ck_porter_sc', AND_PKG = 'com.theporter.android.customerapp', IOS_ID = '1109398410', SCOPEN = false;
   function openPorter() {
     var url = PORTER_URL;
     if (ANDROID) url = 'intent://porter.in/#Intent;scheme=https;package=' + AND_PKG + ';S.browser_fallback_url=' + encodeURIComponent('https://play.google.com/store/apps/details?id=' + AND_PKG) + ';end';
@@ -300,48 +378,214 @@
     try { window.location.href = url; } catch (e) {}
   }
   window.__openPorter = openPorter;
-  var SCOPEN = false;
   function scTip() {
-    if (!IOS) return '';
-    if (ls(SC_KEY) === '1') return '';
-    if (!SCOPEN) return '<div class="note" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span>Book opens the App Store first. Make it <b>open the Porter app directly</b>, one time per phone.</span><button class="lk ink" data-a="sc" style="flex:none">Set up</button></div>';
+    if (!IOS || ls(SC_KEY) === '1') return '';
+    if (!SCOPEN) return '<div class="note row"><span>Book opens the App Store first. Make it <b>open the Porter app directly</b> (once per phone).</span><button class="lk ink" data-a="sc" style="flex:none">Set up</button></div>';
     return '<div class="gl card"><div class="k" style="margin-top:0">One-time setup · this iPhone</div>' +
       '<div class="ln"><i>1</i><div>Open the <b>Shortcuts</b> app → tap <b>+</b></div></div>' +
       '<div class="ln"><i>2</i><div><b>Add Action</b> → search <b>Open App</b> → tap it → choose <b>Porter</b></div></div>' +
       '<div class="ln"><i>3</i><div>Tap the name at the top → rename it exactly <b>Porter</b> → Done</div></div>' +
-      '<div class="ln"><i>4</i><div>Come back here → <b>Test</b>. If Porter opens, tap <b>It works</b></div></div>' +
-      '<div style="display:flex;gap:8px"><button class="cta alt" data-a="sctest" style="flex:1">Test</button><button class="cta" data-a="scok" style="flex:1">It works</button></div>' +
-      '<div class="row"><button class="lk" data-a="scx">Later</button></div></div>';
+      '<div class="ln"><i>4</i><div>Back here → <b>Test</b>. If Porter opens, tap <b>It works</b></div></div>' +
+      '<div class="btns"><button class="cta alt" data-a="sctest">Test</button><button class="cta" data-a="scok">It works</button></div>' +
+      '<div class="lks"><button class="lk" data-a="scx">Later</button></div></div>';
   }
-  function porter(g) {
-    var text = tripNote(g), go = function () { openPorter(); };
-    var done = function () { toast('✓ Trip note copied — paste it in Porter'); setTimeout(go, 500); };
-    try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, function () { fallback(); done(); }); return; } } catch (e) {}
-    fallback(); done();
-    function fallback() { var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); }
+
+  // ---------- taps
+  function findG(k) { var gs = groups(); for (var i = 0; i < gs.length; i++) if (gs[i].k === k) return gs[i]; return null; }
+  function findTrip(key) { var tr = trips(); for (var i = 0; i < tr.length; i++) if (tr[i].key === key) return tr[i]; return null; }
+  function onClick(e) {
+    var b = e.target.closest('[data-a]'); if (!b) return;
+    var a = b.getAttribute('data-a'), k = b.getAttribute('data-k'), v = b.getAttribute('data-v');
+    switch (a) {
+      case 'refresh': load(); return draw();
+      case 'sc': SCOPEN = true; return draw();
+      case 'scx': SCOPEN = false; return draw();
+      case 'sctest': try { window.location.href = 'shortcuts://run-shortcut?name=Porter'; } catch (e2) {} return;
+      case 'scok': lsw(SC_KEY, '1'); SCOPEN = false; toast('✓ Book now opens the Porter app directly'); return draw();
+      case 'screset': lsw(SC_KEY, null); return draw();
+      case 'open': OPEN[k] = true; return draw();
+      case 'close': OPEN[k] = false; BOOK[k] = false; return draw();
+      case 'book': { var g = findG(k); if (!g) return; BOOK[k] = true; OPEN[k] = true; draw(); return porter(g); }
+      case 'reopen': { var g2 = findG(k); if (g2) porter(g2); return; }
+      case 'unbook': BOOK[k] = false; return draw();
+      case 'ty': F['ty' + k] = v; return draw();
+      case 'save': { var g3 = findG(k); if (g3) saveTrip(g3, false); return; }
+      case 'notrip': { var g4 = findG(k); if (g4) saveTrip(g4, true); return; }
+      case 'plan': { var g5 = findG(k); if (g5) plan(g5, v); return; }
+      case 'trip': TRIP = TRIP === v ? '' : v; return draw();
+      case 'fare': return saveFare(v);
+      case 'refare': F['refare' + v] = !F['refare' + v]; return draw();
+      case 'bill': if (BUSY) return; PEND = v; var fi = $('tripFile'); if (fi) { fi.value = ''; fi.click(); } return;
+      case 'claim': return makeClaim();
+      case 'share': return shareClaim();
+    }
   }
-  function save(g, k, noTrip) {
-    if (SAVING[k]) return;
+
+  // ---------- saving (each change = a note on every IST of the trip, through istInfo)
+  function noteAll(ids, note) {
+    var p = pin(), fails = 0;
+    T.t.forEach(function (t) { if (ids.indexOf(t.id) >= 0) { t.note = (t.note ? t.note + ' · ' : '') + note; t.__tk = null; } });   // shows at once
+    return ids.reduce(function (pr, id) {
+      return pr.then(function () { return call('istInfo', [p, { id: id, note: note, by: me() }]).then(function (r) { if (!r || !r.ok) fails++; }, function () { fails++; }); });
+    }, Promise.resolve()).then(function () { return fails; });
+  }
+  function saveTrip(g, none) {
+    var k = g.k; if (SAVING[k]) return;
     var by = me(); if (!by) return toast('Open IST once and tap your name first');
-    var link = String(LINK[k] || '').trim().match(/https?:\/\/[^\s·]+/); link = link ? link[0].slice(0, 150) : '';
-    if (String(LINK[k] || '').trim() && !link) return toast('That is not a link — paste the Porter tracking link, or leave it empty');
-    var p = pin(), ms = Date.now(), note = 'Porter booked ' + ms + ' by ' + by + (noTrip ? ' (no trip)' : link ? ' ' + link : '');
-    var ids = g.ts.map(function (x) { return x.t; });
-    ids.forEach(function (t) { t.note = (t.note ? t.note + ' · ' : '') + note; });      // shows at once
-    SAVING[k] = true; BOOK[k] = false; LINK[k] = ''; draw();
-    var fails = 0;
-    ids.reduce(function (pr, t) {
-      return pr.then(function () { return call('istInfo', [p, { id: t.id, note: note, by: by }]).then(function (r) { if (!r || !r.ok) fails++; }, function () { fails++; }); });
-    }, Promise.resolve()).then(function () {
+    var fare = rs(F['fa' + k]), raw = String(F['lk' + k] || '').trim(), m = raw.match(/https?:\/\/[^\s·]+/), link = m ? m[0].slice(0, 140) : '';
+    if (!none && raw && !link) return toast('That is not a link: paste the Porter tracking link, or leave it empty');
+    var ty = F['ty' + k] || (g.urgent ? 'U' : 'E');
+    var note = 'Porter booked ' + Date.now() + ' by ' + by + (none ? ' (no trip)' : ' [' + ty + ']' + (fare ? ' ₹' + fare : '') + (link ? ' ' + link : ''));
+    SAVING[k] = true; BOOK[k] = false; OPEN[k] = false; F['fa' + k] = ''; F['lk' + k] = ''; draw();
+    noteAll(g.ts.map(function (x) { return x.t.id; }), note).then(function (fails) {
       SAVING[k] = false;
-      toast(fails ? '⚠ ' + fails + ' not saved — check signal and try again' : (noTrip ? '✓ Marked · no trip · ' : '✓ Booked · ') + g.store);
+      toast(fails ? '⚠ ' + fails + ' not saved: check signal and try again' : none ? '✓ Marked · no trip · ' + g.store : '✓ Trip saved · ' + g.store + (fare ? '' : ' · add the fare with the bill'));
       load();
     });
   }
+  function plan(g, p) {
+    var ms = Date.now();
+    noteAll(g.ts.map(function (x) { return x.t.id; }), 'Porter plan ' + p + ' ' + ms).then(function (f) { if (f) toast('⚠ Not saved: check signal'); load(); });
+    OPEN[g.k] = false; draw();
+  }
+  function saveFare(key) {
+    var x = findTrip(key); if (!x) return;
+    var f = rs(F['tf' + key]); if (!f) return toast('Type the fare from the Porter bill');
+    F['tf' + key] = ''; F['refare' + key] = false;
+    noteAll(x.ids, 'Porter fare ' + x.at + ' ' + f).then(function (n) { toast(n ? '⚠ Fare not saved: check signal' : '✓ Fare ' + inr(f) + ' · ' + x.store); load(); });
+    CLAIM = null; draw();
+  }
+
+  // ---------- bill copies → Drive (PorterBills.gs)
+  function onFile(e) {
+    var file = e.target.files && e.target.files[0], key = PEND; PEND = null;
+    if (!file || !key) return;
+    var x = findTrip(key); if (!x) return;
+    var isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+    if (isPdf && file.size > 8 * 1024 * 1024) return toast('PDF too large (max 8 MB). Take a screenshot instead.');
+    BUSY = key; draw();
+    (isPdf ? b64(file).then(function (d) { return { mime: 'application/pdf', data: d }; }) : shrink(file)).then(function (f) {
+      return call('porterBill', [pin(), { mime: f.mime, data: f.data, ms: x.at, store: x.store, by: x.by, fare: x.fare }]);
+    }).then(function (r) {
+      if (!r || !r.ok) throw new Error(/unknown call/i.test(String(r && r.error)) ? 'Bill storage is not switched on yet (PorterBills.gs + new deployment).' : (r && (r.error || r.message)) || 'Bill not saved.');
+      return noteAll(x.ids, 'Porter bill ' + x.at + ' ' + r.id);
+    }).then(function (n) {
+      BUSY = ''; CLAIM = null; toast(n ? '⚠ Bill saved, but not linked to every IST: tap Refresh' : '✓ Bill attached · ' + x.store); load(); draw();
+    }, function (err) { BUSY = ''; draw(); toast('⚠ ' + (err && err.message || 'Bill not saved: check signal and try again')); });
+  }
+  function b64(blob) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(String(r.result).split(',')[1] || ''); }; r.onerror = no; r.readAsDataURL(blob); }); }
+  function shrink(file) {                              // photo → JPEG, max 1800 px, ~200–400 KB
+    function draw2(img, w, h) {
+      var s = Math.min(1, 1800 / Math.max(w, h)), c = document.createElement('canvas');
+      c.width = Math.round(w * s); c.height = Math.round(h * s);
+      var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      return new Promise(function (ok) { c.toBlob(function (bl) { ok(bl); }, 'image/jpeg', 0.82); });
+    }
+    var p = window.createImageBitmap ? createImageBitmap(file, { imageOrientation: 'from-image' }).then(function (bm) { return draw2(bm, bm.width, bm.height); }) : Promise.reject();
+    return p.catch(function () {
+      return new Promise(function (ok, no) { var u = URL.createObjectURL(file), im = new Image(); im.onload = function () { draw2(im, im.naturalWidth, im.naturalHeight).then(ok); URL.revokeObjectURL(u); }; im.onerror = function () { no(new Error('Could not read that photo')); }; im.src = u; });
+    }).then(function (bl) { if (!bl) throw new Error('Could not read that photo'); return b64(bl).then(function (d) { return { mime: 'image/jpeg', data: d }; }); });
+  }
+
+  // ---------- the claim PDF (summary page + every bill copy), shared to WhatsApp
+  function loadLib() {
+    if (window.PDFLib) return Promise.resolve();
+    return new Promise(function (ok, no) { var s = document.createElement('script'); s.src = PDFLIB; s.onload = function () { ok(); }; s.onerror = function () { no(new Error('PDF tool did not load: check signal')); }; document.head.appendChild(s); });
+  }
+  function safe(s) { return String(s == null ? '' : s).replace(/₹/g, 'Rs ').replace(/[·•]/g, '-').replace(/[⇄↑↓→]/g, '-').replace(/[^\x20-\x7E]/g, ''); }
+  function bytesOf(d) { var bin = atob(d), u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+  function makeClaim() {
+    var tr = trips(); if (!tr.length || BUSY) return;
+    if (tr.some(function (x) { return !x.bills.length || !x.fare; })) return toast('Every trip needs its bill and fare first');
+    BUSY = 'claim'; draw();
+    var P, doc, font, bold, pages = 0, total = tr.reduce(function (s, x) { return s + x.fare; }, 0), store = T.set.store || 'CK Sarath City', d = new Date();
+    var dayTxt = d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear();
+    loadLib().then(function () {
+      P = window.PDFLib; return P.PDFDocument.create();
+    }).then(function (dd) {
+      doc = dd; return Promise.all([doc.embedFont(P.StandardFonts.Helvetica), doc.embedFont(P.StandardFonts.HelveticaBold)]);
+    }).then(function (f) {
+      font = f[0]; bold = f[1];
+      var pg = doc.addPage([595, 842]), y = 790, ink = P.rgb(0.09, 0.08, 0.08), grey = P.rgb(0.42, 0.4, 0.37);
+      var tx = function (s, x, yy, sz, b, c) { pg.drawText(safe(s), { x: x, y: yy, size: sz, font: b ? bold : font, color: c || ink }); };
+      tx('PORTER CLAIM', 40, y, 11, true, grey); y -= 30;
+      tx(store + ' - ' + dayTxt, 40, y, 22, true); y -= 22;
+      tx(tr.length + ' trips - Total Rs ' + total.toLocaleString('en-IN') + ' - ' + tr.length + ' bill copies attached', 40, y, 11, false, grey); y -= 34;
+      var cols = [40, 70, 120, 290, 355, 440, 500];
+      ['#', 'Time', 'Store', 'Type', 'Booked by', 'Fare', 'Bill'].forEach(function (h, i) { tx(h, cols[i], y, 9, true, grey); });
+      y -= 8; pg.drawLine({ start: { x: 40, y: y }, end: { x: 555, y: y }, thickness: 0.5, color: grey }); y -= 18;
+      tr.forEach(function (x, i) {
+        tx(String(i + 1), cols[0], y, 10.5); tx(hm(x.at), cols[1], y, 10.5); tx(x.store.slice(0, 26), cols[2], y, 10.5, true);
+        tx(x.type === 'U' ? 'Urgent' : 'Evening', cols[3], y, 10.5); tx(first(x.by), cols[4], y, 10.5); tx('Rs ' + x.fare, cols[5], y, 10.5, true); tx('Bill ' + (i + 1), cols[6], y, 10.5, false, grey);
+        y -= 14; tx(x.ids.join(', '), cols[2], y, 8.5, false, grey); y -= 20;
+      });
+      pg.drawLine({ start: { x: 40, y: y + 6 }, end: { x: 555, y: y + 6 }, thickness: 0.5, color: grey }); y -= 12;
+      tx('Total', cols[2], y, 12, true); tx('Rs ' + total.toLocaleString('en-IN'), cols[5], y, 12, true); y -= 40;
+      tx('Prepared by ' + (me() || '-') + ' in Stock Check - ' + hm(Date.now()) + ', ' + dayTxt, 40, y, 9, false, grey);
+      pages = 1;
+      // bills, in trip order
+      return tr.reduce(function (pr, x, i) {
+        return x.bills.reduce(function (p2, id, j) {
+          return p2.then(function () { return call('porterBillGet', [pin(), id]); }).then(function (r) {
+            if (!r || !r.ok) throw new Error('Could not fetch the bill for ' + x.store + ': ' + ((r && (r.error || r.message)) || 'no answer'));
+            var bytes = bytesOf(r.data), label = 'Bill ' + (i + 1) + (x.bills.length > 1 ? '.' + (j + 1) : '') + ' - ' + x.store + ' - ' + hm(x.at) + ' - ' + (x.type === 'U' ? 'Urgent' : 'Evening') + ' - Rs ' + x.fare;
+            if (/pdf/.test(r.mime)) {
+              return P.PDFDocument.load(bytes, { ignoreEncryption: true }).then(function (src) { return doc.copyPages(src, src.getPageIndices()); }).then(function (cp) { cp.forEach(function (p) { doc.addPage(p); pages++; }); });
+            }
+            return (/png/.test(r.mime) ? doc.embedPng(bytes) : doc.embedJpg(bytes)).then(function (img) {
+              var pg2 = doc.addPage([595, 842]); pages++;
+              pg2.drawText(safe(label), { x: 40, y: 805, size: 11, font: bold, color: P.rgb(0.09, 0.08, 0.08) });
+              var s = Math.min(515 / img.width, 740 / img.height);
+              pg2.drawImage(img, { x: 40 + (515 - img.width * s) / 2, y: 40 + (740 - img.height * s), width: img.width * s, height: img.height * s });
+            });
+          });
+        }, pr);
+      }, Promise.resolve());
+    }).then(function () { return doc.save(); }).then(function (u8) {
+      var name = 'Porter-claim-' + d.getDate() + '-' + MON[d.getMonth()] + '-' + d.getFullYear() + '.pdf';
+      var file = new File([u8], name, { type: 'application/pdf' });
+      if (CLAIM && CLAIM.url) try { URL.revokeObjectURL(CLAIM.url); } catch (e) {}
+      CLAIM = { file: file, url: URL.createObjectURL(file), pages: pages, n: tr.length, day: d.toDateString(),
+        text: 'Porter claim · ' + store + ' · ' + dayTxt + '\n' + tr.map(function (x, i) { return (i + 1) + '. ' + hm(x.at) + ' ' + x.store + ' · ' + (x.type === 'U' ? 'Urgent' : 'Evening') + ' · ' + first(x.by) + ' · ' + inr(x.fare); }).join('\n') + '\nTotal ' + inr(total) + ' · ' + tr.length + ' trips · bill copies in the PDF' };
+      BUSY = ''; draw(); toast('✓ Claim PDF ready · tap Send to manager');
+    }, function (err) { BUSY = ''; draw(); toast('⚠ ' + (err && err.message || 'Could not make the PDF')); });
+  }
+  function shareClaim() {
+    if (!CLAIM) return;
+    var data = { files: [CLAIM.file], title: CLAIM.file.name, text: CLAIM.text };
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [CLAIM.file] }) && navigator.share) {
+        navigator.share(data).then(function () { toast('✓ Claim shared'); }, function (e) { if (e && e.name !== 'AbortError') fallback(); });
+        return;
+      }
+    } catch (e) {}
+    fallback();
+    function fallback() {
+      try { navigator.clipboard.writeText(CLAIM.text); } catch (e) {}
+      toast('This phone cannot share files from here: tap Save PDF, then send it on WhatsApp (summary copied)');
+    }
+  }
+
+  // ---------- trip note + Porter
+  function tripNote(g) {
+    var ours = T.set.store || 'CK Sarath City', c = contactsOf(g.store).filter(function (x) { return g.them[x.name]; })[0] || contactsOf(g.store)[0];
+    var th = Object.keys(g.them);
+    return 'CK IST · ' + ours + ' ⇄ ' + g.store + '\n' +
+      (g.drops ? 'Drop: ' + g.drops + ' pc' + (g.drops > 1 ? 's' : '') + '\n' : '') +
+      (g.picks ? 'Pick up & bring back: ' + g.picks + ' pc' + (g.picks > 1 ? 's' : '') + '\n' : '') +
+      'Ask for ' + (th.join(' / ') || 'the store manager') + (c ? ' ' + String(c.phone).replace(/\D/g, '').slice(-10) : '') + '\n' +
+      'Garments for exchange: handle with care. ' + g.ts.map(function (x) { return x.t.id; }).join(', ');
+  }
+  function porter(g) {
+    var text = tripNote(g), done = function () { toast('✓ Trip note copied: paste it in Porter'); setTimeout(openPorter, 500); };
+    try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, function () { fb(); done(); }); return; } } catch (e) {}
+    fb(); done();
+    function fb() { var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); }
+  }
   function toast(text) {
     var el = $('tripToast');
-    if (!el) { el = document.createElement('div'); el.id = 'tripToast'; el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));width:min(92%,440px);box-sizing:border-box;z-index:30;padding:13px 18px;border-radius:999px;font-size:13px;background:rgba(22,21,20,.92);color:#fff;text-align:center;pointer-events:none;transition:opacity .2s'; document.body.appendChild(el); }
-    el.textContent = text; el.style.opacity = '1'; clearTimeout(toast.t); toast.t = setTimeout(function () { el.style.opacity = '0'; }, 3500);
+    if (!el) { el = document.createElement('div'); el.id = 'tripToast'; el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));width:min(92%,440px);box-sizing:border-box;z-index:30;padding:13px 18px;border-radius:22px;font-size:13px;line-height:1.4;background:rgba(22,21,20,.92);color:#fff;text-align:center;pointer-events:none;transition:opacity .2s'; document.body.appendChild(el); }
+    el.textContent = text; el.style.opacity = '1'; clearTimeout(toast.t); toast.t = setTimeout(function () { el.style.opacity = '0'; }, 4000);
   }
-  window.__trips = { load: load, groups: groups, booking: booking };   // for testing
+  window.__trips = { load: load, groups: groups, trips: trips, tokens: tokens };   // for testing
 })();
