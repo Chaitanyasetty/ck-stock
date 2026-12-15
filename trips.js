@@ -1,5 +1,7 @@
 /*
- * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v1.0 · 15 Dec 2026
+ * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v1.1 · 15 Dec 2026
+ * v1.1: a piece scanned OUT stays on Porter until a trip is booked after the scan, even if the IST already closed
+ *       (scanned in + billed). New: "No trip needed" for when the other store collects or it's handed over in person.
  * Loaded by the small loader at the end of ist.js. Needs NOTHING new in Apps Script or the sheet:
  * it reads the same IST list (istList) and saves a booking as a note on each IST (istInfo, already live).
  *
@@ -41,15 +43,28 @@
     while ((m = re.exec(String(t.note || '')))) last = { at: Number(m[1]), by: m[2].trim(), link: m[3] || '' };
     return last;
   }
-  // what still has to travel on this IST
+  // what still has to travel on this IST.
+  // v1.1: a piece scanned OUT stays here until a Porter trip is booked AFTER that scan — even when the IST
+  // is already closed (scanned in + billed) — because scanning is not the same as the piece leaving the store.
   function move(t) {
+    var b = booking(t), bt = b ? b.at : 0, open = t.status === 'OPEN';
     var L = live(t), outs = L.filter(function (p) { return p.dir === 'OUT'; }), ins = L.filter(function (p) { return p.dir === 'IN'; });
     var wait = ins.filter(function (p) { return p.state === 'WAITING'; });
-    var drop = outs.map(function (p) { return { txt: p.style + ' · ' + p.size, state: 'sent' }; });
-    if (isWe(t) && !outs.length) drop.push({ txt: 'Replacement (any style, same value)', state: 'to scan' });
-    var pick = wait.map(function (p) { return { txt: p.style + ' · ' + p.size, state: 'coming' }; });
-    if (!isWe(t) && !ins.length) pick.push({ txt: 'Their replacement', state: 'coming' });
-    return { drop: drop, pick: pick, any: drop.some(function (d) { return d.state !== 'sent'; }) || pick.length > 0 };
+    var drop = outs.filter(function (p) { return p.state === 'DONE'; }).map(function (p) {
+      return { txt: p.style + ' · ' + p.size, state: (p.at || 0) > bt ? 'ready' : 'booked' };
+    });
+    if (open && isWe(t) && !outs.length) drop.push({ txt: 'Replacement (any style, same value)', state: 'to scan' });
+    var pick = open ? wait.map(function (p) { return { txt: p.style + ' · ' + p.size, state: 'coming' }; }) : [];
+    if (open && !isWe(t) && !ins.length) pick.push({ txt: 'Their replacement', state: 'coming' });
+    var ready = drop.some(function (d) { return d.state === 'ready'; });
+    var pending = pick.length > 0 || drop.some(function (d) { return d.state === 'to scan'; });
+    var need = ready || (!b && pending);
+    var shown = !!b && ((open && pending) || (sameDay(b.at) && !/\(no trip\)/.test(b.by)));   // booked today: keep it on screen to track
+    return { drop: drop, pick: pick, need: need, any: need || shown, booked: b };
+  }
+  function recent(t) {                                 // open, or closed in the last 2 days (piece may still be on the counter)
+    if (t.status === 'OPEN') return true;
+    return t.status === 'CLOSED' && Date.now() - (t.closedMs || 0) < 2 * 864e5;
   }
   function contactsOf(store) {
     var out = [], seen = {}, k;
@@ -60,16 +75,18 @@
   function groups() {
     var g = {}, order = [];
     T.t.forEach(function (t) {
-      if (t.status !== 'OPEN' || /^tmp/.test(t.id)) return;
+      if (!recent(t) || /^tmp/.test(t.id)) return;
       var mv = move(t); if (!mv.any) return;
       var k = norm(t.store);
       if (!g[k]) { g[k] = { store: t.store, ts: [], booked: null }; order.push(k); }
       g[k].ts.push({ t: t, mv: mv });
     });
-    order.forEach(function (k) {                      // booked = every IST of the store carries a booking
-      var bs = g[k].ts.map(function (x) { return booking(x.t); });
-      g[k].booked = bs.every(Boolean) ? bs.sort(function (a, b) { return b.at - a.at; })[0] : null;
-      g[k].part = !g[k].booked && bs.some(Boolean);
+    order.forEach(function (k) {                      // booked = nothing on this store's card still needs a trip
+      var need = g[k].ts.filter(function (x) { return x.mv.need; });
+      var bs = g[k].ts.map(function (x) { return x.mv.booked; }).filter(Boolean).sort(function (a, b) { return b.at - a.at; });
+      g[k].booked = !need.length ? bs[0] || null : null;
+      g[k].part = !!need.length && bs.length > 0;
+      if (need.length) g[k].ts = need;                 // book only what still needs a trip
     });
     return order.map(function (k) { return g[k]; }).sort(function (a, b) { return (a.booked ? 1 : 0) - (b.booked ? 1 : 0); });
   }
@@ -182,7 +199,7 @@
     T.t.forEach(function (t) {
       if (t.status === 'CANCELLED') return;
       live(t).forEach(function (p) { if (p.state === 'DONE' && sameDay(p.at)) { if (p.dir === 'OUT') sent++; else got++; } });
-      var re = /Porter booked (\d{12,14})/g, m; while ((m = re.exec(String(t.note || '')))) if (sameDay(Number(m[1]))) trips[norm(t.store) + m[1].slice(0, 9)] = 1;
+      var re = /Porter booked (\d{12,14}) by [^·]*?(\(no trip\))?\s*(?=·|https?:|$)/g, m; while ((m = re.exec(String(t.note || '')))) if (!m[2] && sameDay(Number(m[1]))) trips[norm(t.store) + m[1].slice(0, 9)] = 1;
     });
     groups().forEach(function (g) { if (!g.booked) open++; });
     return '<div class="gl day"><div><b>' + sent + '</b><small>Sent today</small></div><div><b>' + got + '</b><small>Received</small></div>' +
@@ -209,8 +226,8 @@
       if (themOf(x.t)) them[themOf(x.t)] = 1;
     });
     var h = '<div class="gl card"><div class="top"><b>' + esc(g.store) + '</b>' +
-      (g.booked ? '<span class="tag ok">Booked ' + esc(when(g.booked.at)) + ' · ' + esc(first(g.booked.by)) + '</span>' : '<span class="tag">' + (g.part ? 'New piece · book again' : 'To book') + '</span>') + '</div>';
-    if (drop.length) h += '<div class="k">Drop at ' + esc(g.store) + '</div>' + drop.map(function (x) { return '<div class="ln"><i>↑</i><div>' + esc(x[0].txt) + ' <span class="' + (x[0].state === 'sent' ? '' : 'w') + '">· ' + (x[0].state === 'sent' ? 'scanned out' : 'scan in IST before handing over') + '</span></div></div>'; }).join('');
+      (g.booked ? '<span class="tag ok">' + (/\(no trip\)/.test(g.booked.by) ? 'No trip · ' : 'Booked ') + esc(when(g.booked.at)) + ' · ' + esc(first(g.booked.by)) + '</span>' : '<span class="tag">' + (g.part ? 'New piece · book again' : 'To book') + '</span>') + '</div>';
+    if (drop.length) h += '<div class="k">Drop at ' + esc(g.store) + '</div>' + drop.map(function (x) { return '<div class="ln"><i>↑</i><div>' + esc(x[0].txt) + ' <span class="' + (x[0].state === 'booked' ? '' : 'w') + '">· ' + ({ ready: 'scanned out · waiting for Porter', booked: 'on Porter', 'to scan': 'scan in IST before handing over' }[x[0].state]) + '</span></div></div>'; }).join('');
     if (pick.length) h += '<div class="k">Pick up for us</div>' + pick.map(function (x) { return '<div class="ln"><i>↓</i><div>' + esc(x[0].txt) + ' <span class="w">· ' + esc(x[0].state) + '</span></div></div>'; }).join('');
     h += '<div class="who">For ' + esc(Object.keys(who).join(', ') || '—') + (Object.keys(them).length ? ' · ask for ' + esc(Object.keys(them).join(', ')) : '') + ' · ' + g.ts.length + ' IST</div>';
     var cs = contactsOf(g.store);
@@ -222,7 +239,8 @@
     } else if (BOOK[k]) {
       h += linkBox(k);
     } else {
-      h += '<button class="cta" data-a="book" data-s="' + esc(k) + '">🛵 Book Porter</button>';
+      h += '<button class="cta" data-a="book" data-s="' + esc(k) + '">🛵 Book Porter</button>' +
+        '<div class="row"><button class="lk" data-a="notrip" data-s="' + esc(k) + '">No trip needed (they collected / handed over)</button></div>';
     }
     return h + '</div>';
   }
@@ -244,11 +262,12 @@
     if (a === 'addlink') { BOOK[k] = true; return draw(); }
     if (a === 'nobook') { BOOK[k] = false; return draw(); }
     if (a === 'save') return save(g, k);
+    if (a === 'notrip') { LINK[k] = ''; return save(g, k, true); }
   }
   function tripNote(g) {
     var ours = T.set.store || 'CK Sarath City', drop = [], pick = [], them = {};
     g.ts.forEach(function (x) {
-      x.mv.drop.forEach(function (d) { drop.push(d.txt); });
+      x.mv.drop.forEach(function (d) { if (d.state !== 'booked') drop.push(d.txt); });
       x.mv.pick.forEach(function (p) { pick.push(p.txt); });
       if (themOf(x.t)) them[themOf(x.t)] = 1;
     });
@@ -266,12 +285,12 @@
     fallback(); done();
     function fallback() { var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); }
   }
-  function save(g, k) {
+  function save(g, k, noTrip) {
     if (SAVING[k]) return;
     var by = me(); if (!by) return toast('Open IST once and tap your name first');
     var link = String(LINK[k] || '').trim().match(/https?:\/\/[^\s·]+/); link = link ? link[0].slice(0, 150) : '';
     if (String(LINK[k] || '').trim() && !link) return toast('That is not a link — paste the Porter tracking link, or leave it empty');
-    var p = pin(), ms = Date.now(), note = 'Porter booked ' + ms + ' by ' + by + (link ? ' ' + link : '');
+    var p = pin(), ms = Date.now(), note = 'Porter booked ' + ms + ' by ' + by + (noTrip ? ' (no trip)' : link ? ' ' + link : '');
     var ids = g.ts.map(function (x) { return x.t; });
     ids.forEach(function (t) { t.note = (t.note ? t.note + ' · ' : '') + note; });      // shows at once
     SAVING[k] = true; BOOK[k] = false; LINK[k] = ''; draw();
@@ -280,7 +299,7 @@
       return pr.then(function () { return call('istInfo', [p, { id: t.id, note: note, by: by }]).then(function (r) { if (!r || !r.ok) fails++; }, function () { fails++; }); });
     }, Promise.resolve()).then(function () {
       SAVING[k] = false;
-      toast(fails ? '⚠ ' + fails + ' not saved — check signal and tap Book again' : '✓ Booked · ' + g.store);
+      toast(fails ? '⚠ ' + fails + ' not saved — check signal and try again' : (noTrip ? '✓ Marked · no trip · ' : '✓ Booked · ') + g.store);
       load();
     });
   }
