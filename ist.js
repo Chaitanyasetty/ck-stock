@@ -1,5 +1,6 @@
 /*
  * CK Stock Check · IST tab · ist.js · v3.0.1 · 15 Dec 2026
+ * v3.0.2: after a reopen with a save still waiting, the list now loads from the sheet (was blank).
  * v3.0.1: fix "Ticket tmp… not found" — a piece saved while its line is still saving keeps its line.
  * Talks to Ist.gs v2.2 + IstContacts.gs + IstExtra.gs (v2.3 add-on) through the live-scan door (Api.gs).
  *
@@ -281,7 +282,7 @@
       S.loading = false;
       if (!r || !r.ok) { S.err = (r && (r.message || r.error)) || 'No answer'; if (/unknown call/i.test(S.err)) S.err = 'The IST backend is not switched on (Ist.gs + new deployment version).'; if (VIEW) draw(); return; }
       S.err = r.v !== 2 ? 'The sheet runs an old IST — paste Ist.gs v2.2 and deploy a new version.' : '';
-      if (!Q.length) {                                  // never let the sheet overwrite what is still being sent
+      if (!Q.length || !S.t.length) {                   // never let the sheet overwrite what is still being sent (but fill an empty list after a reopen)
         var tmp = S.t.filter(function (t) { return /^tmp/.test(t.id); });
         S.t = (r.tickets || []).concat(tmp);
       }
