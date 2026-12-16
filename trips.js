@@ -1,5 +1,7 @@
 /*
- * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v2.0 · 15 Dec 2026
+ * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v2.1 · 16 Dec 2026
+ * v2.1: only OUR requests (We requested) go to Porter. When another store asks us, THEY book and pay:
+ *       no card, no red count, no Book — and IST's "Book Porter" on their line says so instead of opening Porter.
  * Loaded by the loader at the end of ist.js. Reads the IST list (istList); saves trips as notes on each IST (istInfo);
  * bill copies go to Google Drive through PorterBills.gs (porterBill / porterBillGet).
  *
@@ -80,6 +82,7 @@
   }
   // what still has to travel on this IST (a piece scanned OUT needs a trip booked after its scan, even if the IST closed)
   function move(t) {
+    if (!isWe(t)) return { drop: [], pick: [], need: false, any: false, booked: null };   // they asked → their Porter, their bill
     var b = booking(t), bt = b ? b.at : 0, open = t.status === 'OPEN';
     var L = live(t), outs = L.filter(function (p) { return p.dir === 'OUT'; }), ins = L.filter(function (p) { return p.dir === 'IN'; });
     var drop = outs.filter(function (p) { return p.state === 'DONE'; }).map(function (p) { return { txt: p.style + ' · ' + p.size, state: (p.at || 0) > bt ? 'ready' : 'booked' }; });
@@ -295,7 +298,7 @@
       }).join('') + '</div>';
     }
     h += doneToday(tr);
-    h += '<div class="foot">Urgent: customer waiting, book within 10 min. Everything else goes on the evening run, one Porter per store. No bill copy, no claim.</div>';
+    h += '<div class="foot">Only our requests are here. When another store asks us, they book and pay. Urgent: book within 10 min. Evening run: one Porter per store. No bill copy, no claim.</div>';
     if (IOS && ls(SC_KEY) === '1') h += '<div class="lks"><button class="lk" data-a="screset">Porter not opening? Reset the shortcut</button></div>';
     el.innerHTML = h;
     badge();
@@ -587,5 +590,13 @@
     if (!el) { el = document.createElement('div'); el.id = 'tripToast'; el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));width:min(92%,440px);box-sizing:border-box;z-index:30;padding:13px 18px;border-radius:22px;font-size:13px;line-height:1.4;background:rgba(22,21,20,.92);color:#fff;text-align:center;pointer-events:none;transition:opacity .2s'; document.body.appendChild(el); }
     el.textContent = text; el.style.opacity = '1'; clearTimeout(toast.t); toast.t = setTimeout(function () { el.style.opacity = '0'; }, 4000);
   }
+  // IST tab: "Book Porter" on a line another store asked for → we do not book (their Porter, their bill)
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('#vIst [data-a=porter]') : null; if (!b) return;
+    var id = b.getAttribute('data-id'), t = null, line = b.closest('.tk'), meta = line ? line.querySelector('.meta') : null;
+    T.t.forEach(function (x) { if (x.id === id) t = x; });
+    var theyAsked = (t && !isWe(t)) || (meta && / asked us/.test(meta.textContent || ''));   // the line itself says "<store> asked us"
+    if (theyAsked) { e.preventDefault(); e.stopPropagation(); toast('They asked: their Porter picks up, they pay. We do not book.'); }
+  }, true);
   window.__trips = { load: load, groups: groups, trips: trips, tokens: tokens };   // for testing
 })();
