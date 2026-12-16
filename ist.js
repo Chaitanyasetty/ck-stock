@@ -901,3 +901,35 @@
 
 /* PORTER TAB LOADER · 15 Dec 2026 · loads trips.js (Porter tab + Health/Transfers switch). Delete these 2 lines to undo. */
 (function () { if (document.getElementById('tripsJs')) return; var s = document.createElement('script'); s.id = 'tripsJs'; s.src = 'trips.js?v=6'; document.body.appendChild(s); })();
+
+/* OFFLINE NOTE · 15 Dec 2026 · when the phone has no internet, "Other stores" says so instead of staying blank.
+ * Touches nothing else; with signal on it does nothing. Delete this block to undo. */
+(function () {
+  var MSG = '<div class="ph"><b>Other stores</b></div><div class="pfoot">📵 No internet. Other stores need signal. Turn on mobile data or Wi-Fi, then scan again.</div>';
+  var busy = false;
+  function mark() {
+    busy = false;
+    if (navigator.onLine !== false) return;
+    ['pan', 'panfind'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el || el.getAttribute('data-off') === '1') return;
+      if (el.querySelector('.prow, .pl, .match')) return;          // a real other-store result is already showing
+      el.setAttribute('data-off', '1'); el.innerHTML = MSG; el.classList.add('pshow');
+    });
+  }
+  function soon() { if (!busy) { busy = true; requestAnimationFrame(mark); } }
+  new MutationObserver(function () {
+    ['pan', 'panfind'].forEach(function (id) {                     // the app redrew the box: allow the note again
+      var el = document.getElementById(id);
+      if (el && el.getAttribute('data-off') === '1' && el.innerHTML.indexOf('No internet') < 0) el.removeAttribute('data-off');
+    });
+    soon();
+  }).observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('offline', soon);
+  window.addEventListener('online', function () {                  // signal back: clear the note
+    ['pan', 'panfind'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el && el.getAttribute('data-off') === '1') { el.removeAttribute('data-off'); el.innerHTML = '<div class="pfoot">Back online. Scan again to see other stores.</div>'; }
+    });
+  });
+})();
