@@ -1,5 +1,7 @@
 /*
- * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v2.1 · 16 Dec 2026
+ * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v2.2 · 16 Dec 2026
+ * v2.2: Delete trip (Done today + On the way, tap twice). Writes "Porter cancel <bookedMs> <ms>" on each IST of the trip;
+ *       that booking is then ignored everywhere (trips, spent, claim, on the way). Undo = delete that note part in the sheet.
  * v2.1: only OUR requests (We requested) go to Porter. When another store asks us, THEY book and pay:
  *       no card, no red count, no Book — and IST's "Book Porter" on their line says so instead of opening Porter.
  * Loaded by the loader at the end of ist.js. Reads the IST list (istList); saves trips as notes on each IST (istInfo);
@@ -58,7 +60,7 @@
   // ---------- the note on an IST, read as tokens
   function tokens(t) {
     if (t.__tk && t.__tk.note === t.note) return t.__tk;
-    var o = { note: t.note, book: [], bill: [], fare: [], plan: [] };
+    var o = { note: t.note, book: [], bill: [], fare: [], plan: [], cancel: {} };
     String(t.note || '').split(' · ').forEach(function (seg) {
       seg = seg.trim(); var m;
       if ((m = /^Porter booked (\d{12,14}) by (.+)$/.exec(seg))) {
@@ -71,7 +73,9 @@
       } else if ((m = /^Porter bill (\d{12,14}) ([\w-]{10,})$/.exec(seg))) o.bill.push({ at: +m[1], id: m[2] });
       else if ((m = /^Porter fare (\d{12,14}) (\d+)$/.exec(seg))) o.fare.push({ at: +m[1], fare: +m[2] });
       else if ((m = /^Porter plan (urgent|evening) (\d{12,14})$/.exec(seg))) o.plan.push({ p: m[1], at: +m[2] });
+      else if ((m = /^Porter cancel (\d{12,14}) (\d{12,14})$/.exec(seg))) o.cancel[m[1]] = +m[2];
     });
+    o.book = o.book.filter(function (b) { return !o.cancel[String(b.at)]; });   // deleted trips count nowhere
     t.__tk = o; return o;
   }
   function booking(t) { var b = tokens(t).book; return b.length ? b.slice().sort(function (x, y) { return y.at - x.at; })[0] : null; }
@@ -294,7 +298,8 @@
       h += '<div class="sh"><b>On the way</b><span>booked · waiting to arrive</span></div>';
       h += '<div class="gl lst">' + way.map(function (g) {
         return '<div class="it row"><div><span class="n">' + esc(g.store) + '</span><small>Booked ' + esc(when(g.booked.at)) + ' · ' + esc(first(g.booked.by)) + ' · ' + (g.picks ? g.picks + ' pc coming back' : 'on the way') + '</small></div>' +
-          (g.booked.link ? '<a class="sm soft" style="line-height:38px;text-decoration:none" href="' + esc(g.booked.link) + '" target="_blank" rel="noopener">Track</a>' : '') + '</div>';
+          '<div style="display:flex;align-items:center;gap:10px;flex:none">' + delBtn(g.k + '|' + g.booked.at) +
+          (g.booked.link ? '<a class="sm soft" style="line-height:38px;text-decoration:none" href="' + esc(g.booked.link) + '" target="_blank" rel="noopener">Track</a>' : '') + '</div></div>';
       }).join('') + '</div>';
     }
     h += doneToday(tr);
@@ -304,6 +309,10 @@
     badge();
   }
   function pcs(list) { return list.reduce(function (s, g) { return s + g.drops + g.picks; }, 0); }
+  function delBtn(key) {                               // first tap arms (6 s), second tap deletes
+    var armed = Date.now() - (F['del' + key] || 0) < 6000;
+    return '<button class="lk" data-a="deltrip" data-v="' + esc(key) + '"' + (armed ? ' style="color:var(--bad);font-weight:600"' : '') + '>' + (armed ? 'Tap again to delete' : 'Delete trip') + '</button>';
+  }
   function rowCard(g) {
     return '<div class="gl card" style="padding:12px 14px"><div class="row"><div style="min-width:0;cursor:pointer" data-a="open" data-k="' + esc(g.k) + '"><span style="font-size:15px;font-weight:600">' + esc(g.store) + '</span>' +
       '<small style="display:block;font-size:12px;color:var(--muted);margin-top:2px">' + summary(g) + ' ›</small></div>' +
@@ -355,7 +364,7 @@
       if (open) {
         s += (!x.fare ? '<label class="l" for="tf' + esc(x.key) + '">Fare (from the Porter bill)</label><div class="row" style="gap:6px"><input class="f" id="tf' + esc(x.key) + '" data-f="tf' + esc(x.key) + '" inputmode="numeric" placeholder="₹" value="' + esc(F['tf' + x.key] || '') + '" style="flex:1"><button class="sm" data-a="fare" data-v="' + esc(x.key) + '" style="height:46px;margin-top:6px">Save</button></div>' : '') +
           '<div class="btns"><button class="cta ' + (x.bills.length ? 'alt' : '') + '" data-a="bill" data-v="' + esc(x.key) + '">' + (busy ? 'Uploading…' : x.bills.length ? '+ Add another page' : 'Attach Porter bill') + '</button></div>' +
-          '<div class="lks">' + (x.link ? '<a class="lk ink" href="' + esc(x.link) + '" target="_blank" rel="noopener">Track</a>' : '') + (x.fare ? '<button class="lk" data-a="refare" data-v="' + esc(x.key) + '">Change fare</button>' : '') + '<span class="lk" style="cursor:default">' + esc(x.ids.join(', ')) + '</span></div>';
+          '<div class="lks">' + (x.link ? '<a class="lk ink" href="' + esc(x.link) + '" target="_blank" rel="noopener">Track</a>' : '') + (x.fare ? '<button class="lk" data-a="refare" data-v="' + esc(x.key) + '">Change fare</button>' : '') + '<span class="lk" style="cursor:default">' + esc(x.ids.join(', ')) + '</span>' + delBtn(x.key) + '</div>';
         if (x.fare && F['refare' + x.key]) s += '<div class="row" style="gap:6px"><input class="f" data-f="tf' + esc(x.key) + '" inputmode="numeric" placeholder="₹" value="' + esc(F['tf' + x.key] || x.fare) + '" style="flex:1"><button class="sm" data-a="fare" data-v="' + esc(x.key) + '" style="height:46px;margin-top:6px">Save</button></div>';
       }
       return s + '</div>';
@@ -421,6 +430,7 @@
       case 'bill': if (BUSY) return; PEND = v; var fi = $('tripFile'); if (fi) { fi.value = ''; fi.click(); } return;
       case 'claim': return makeClaim();
       case 'share': return shareClaim();
+      case 'deltrip': return delTrip(v);
     }
   }
 
@@ -457,6 +467,20 @@
     F['tf' + key] = ''; F['refare' + key] = false;
     noteAll(x.ids, 'Porter fare ' + x.at + ' ' + f).then(function (n) { toast(n ? '⚠ Fare not saved: check signal' : '✓ Fare ' + inr(f) + ' · ' + x.store); load(); });
     CLAIM = null; draw();
+  }
+
+  function delTrip(key) {
+    var i = String(key || '').lastIndexOf('|'); if (i < 0) return;
+    var k = key.slice(0, i), at = +key.slice(i + 1);
+    if (Date.now() - (F['del' + key] || 0) >= 6000) { F['del' + key] = Date.now(); draw(); setTimeout(draw, 6100); return; }
+    F['del' + key] = 0;
+    if (!me()) return toast('Open IST once and tap your name first');
+    var ids = [], store = '';
+    T.t.forEach(function (t) { if (norm(t.store) === k && tokens(t).book.some(function (b) { return b.at === at; })) { ids.push(t.id); store = t.store; } });
+    if (!ids.length) return draw();
+    TRIP = ''; CLAIM = null;
+    noteAll(ids, 'Porter cancel ' + at + ' ' + Date.now()).then(function (n) { toast(n ? '⚠ Not deleted on every IST: check signal and try again' : '✓ Trip deleted · ' + store); load(); });
+    draw();
   }
 
   // ---------- bill copies → Drive (PorterBills.gs)
