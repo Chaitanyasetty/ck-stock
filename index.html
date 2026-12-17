@@ -168,7 +168,7 @@ var API = 'https://script.google.com/macros/s/AKfycbxnplLqOkkOMAgtFl-e8nDNPk-ci0
   ];
   function patch(html) {
     IST_FIX.forEach(function (f) { var h = swap(html, f); if (h) html = h; });
-    html = html.replace(/<\/body>/i, '<script src="ist.js?v=30"><\/script></body>');
+    html = html.replace(/<\/body>/i, '<script src="ist.js?v=31"><\/script></body>');
     SEARCH_FIX.forEach(function (f) { var h = swap(html, f); if (h) html = h; });   // any version of the app
     var done = [], orig = html;
     if (html.indexOf('function liveAllowed') < 0) return html;          // not the live scanner: no scanner edits

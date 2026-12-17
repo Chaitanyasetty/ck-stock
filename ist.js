@@ -971,3 +971,6 @@
 
 /* IST PHOTOS LOADER · 16 Dec 2026 · loads photos.js (tag + whole-piece photos, Ask photo, Find, Evening report). Delete these 2 lines to undo. */
 (function () { if (document.getElementById('photosJs')) return; var s = document.createElement('script'); s.id = 'photosJs'; s.src = 'photos.js?v=1'; document.body.appendChild(s); })();
+
+/* REOPEN LOADER · 17 Dec 2026 · loads reopen.js (Reopen a Done IST). Delete these 2 lines to undo. */
+(function () { if (document.getElementById('reopenJs')) return; var s = document.createElement('script'); s.id = 'reopenJs'; s.src = 'reopen.js?v=1'; document.body.appendChild(s); })();
