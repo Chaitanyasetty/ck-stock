@@ -1,5 +1,9 @@
 /*
- * CK Stock Check · IST tab · ist.js · v3.0.5 · 15 Dec 2026
+ * CK Stock Check · IST tab · ist.js · v3.1.0 · 17 Dec 2026
+ * v3.1.0: MORE THAN ONE PIECE OF A SIZE. Search → Ask: each tap adds one more piece (✓ ×2, ✓ ×3), up to what that
+ *         store shows; one more tap clears it (Undo). The Ask card has − / + per size. The line shows "42 ×3 coming".
+ *         Receiving / sending the 2nd and 3rd piece with the SAME barcode on that line no longer stops at
+ *         "already scanned" — only a real double scan (more pieces than the line needs) still asks.
  * v3.0.5: a piece already RECEIVED from a store (even on a Done IST) now shows on Search for 3 days — the Ask button
  *         reads "Received", the Ask card warns, and the hold note says it is with us — because that store's stock
  *         list still counts it until the next upload. Warned, never blocked.
@@ -128,7 +132,10 @@
   // ---------- basket (sizes asked from another store, from Search)
   function readBask() { var b = readJ(BASK_KEY, null); return b && b.store && b.items && b.items.length ? b : { store: '', items: [] }; }
   function saveBask() { ls(BASK_KEY, BASK.items.length ? JSON.stringify(BASK) : null); bar(); markAsks(); }
-  function inBask(store, style, size) { return norm(BASK.store) === norm(store) && BASK.items.some(function (x) { return x.style === style && String(x.size) === String(size); }); }
+  function inBask(store, style, size) { return nBask(store, style, size) > 0; }
+  function nBask(store, style, size) { return norm(BASK.store) !== norm(store) ? 0 : BASK.items.filter(function (x) { return x.style === style && String(x.size) === String(size); }).length; }
+  /** ["42","42","44"] → "42 ×2, 44" */
+  function sizesTxt(a) { var c = {}, o = []; a.forEach(function (z) { z = String(z); if (!c[z]) { c[z] = 0; o.push(z); } c[z]++; }); return o.map(function (z) { return c[z] > 1 ? z + ' ×' + c[z] : z; }).join(', '); }
   function itemFor(style, size) {
     var I = idx(), it = { style: style, size: size, barcode: '', mrp: '', desc: '' };
     if (I) {
@@ -402,8 +409,8 @@
       var x = lineInfo(pl); if (!x) return;
       var b = pl.querySelector('.ist-ask');
       if (!b) { b = document.createElement('button'); b.type = 'button'; b.className = 'ist-ask'; pl.appendChild(b); }
-      var on = inBask(x.store, x.style, x.size), a = askedFor(x.store, x.style, x.size), taken = !on && a.length && a.length >= Math.max(1, x.qty);
-      var cls = 'ist-ask' + (on ? ' on' : taken ? ' sw' : ''), txt = on ? '✓ Asked' : taken ? (a[0].got ? 'Received' : first(a[0].by) + ' asked') : 'Ask';
+      var k = nBask(x.store, x.style, x.size), on = k > 0, a = askedFor(x.store, x.style, x.size), taken = !on && a.length && a.length >= Math.max(1, x.qty);
+      var cls = 'ist-ask' + (on ? ' on' : taken ? ' sw' : ''), txt = on ? '✓ ' + (k > 1 ? '×' + k : 'Asked') + (k < x.qty ? ' +' : '') : taken ? (a[0].got ? 'Received' : first(a[0].by) + ' asked') : 'Ask';
       if (b.className !== cls) b.className = cls;
       if (b.textContent !== txt) b.textContent = txt;
     });
@@ -426,6 +433,8 @@
         else lines.push('<b>' + esc(p.size) + '</b> · sent to ' + esc(t.store) + ' — still in our count until the next stock upload');
       });
     });
+    var cnt = {}, uniq = []; lines.forEach(function (l) { if (!cnt[l]) { cnt[l] = 0; uniq.push(l); } cnt[l]++; });
+    lines = uniq.map(function (l) { return cnt[l] > 1 ? l.replace('</b> · ', ' ×' + cnt[l] + '</b> · ') : l; });
     var html = lines.length ? 'IST · ' + lines.join('<br>') : '';
     if (!html) { if (old) old.parentNode.removeChild(old); return; }
     if (!pan) return;
@@ -436,9 +445,15 @@
     var b = e.target.closest && e.target.closest('.ist-ask'); if (!b) return;
     e.preventDefault(); e.stopPropagation();
     var x = lineInfo(b.closest('.pl')); if (!x) return;
-    if (inBask(x.store, x.style, x.size)) {
+    var k = nBask(x.store, x.style, x.size);
+    if (k && k >= Math.max(1, x.qty)) {                // past what that store has: clear this size (Undo)
+      var keep = JSON.parse(JSON.stringify(BASK)), keepR = R;
       BASK.items = BASK.items.filter(function (i) { return !(i.style === x.style && String(i.size) === String(x.size)); });
       if (!BASK.items.length) BASK.store = '';
+      if (k > 1) toast({ text: 'Size ' + x.size + ' removed (' + k + ' pcs)', btns: [{ label: 'Undo', u: true }], undo: function () { BASK = keep; R = keepR; saveBask(); if (VIEW) draw(); } });
+    } else if (k) {                                    // one more piece of the same size
+      BASK.items.push(itemFor(x.style, x.size));
+      toast({ text: 'Size ' + x.size + ' ×' + (k + 1) + ' from ' + x.store + (k + 1 >= x.qty ? ' · that is all they have' : ' · tap again for one more') });
     } else {
       if (BASK.items.length && norm(BASK.store) !== norm(x.store)) toast({ text: 'New request with ' + x.store + ' (the ' + BASK.store + ' one was cleared)' });
       if (norm(BASK.store) !== norm(x.store)) { BASK = { store: x.store, items: [] }; R = null; }
@@ -451,7 +466,7 @@
     if (VIEW || !BASK.items.length) { el.className = 'hide'; return; }
     var c = contactsOf(BASK.store)[0], n = BASK.items.length;
     el.className = '';
-    el.innerHTML = '<div class="t"><b>Ask ' + esc(BASK.store) + '</b><small>' + n + ' pc' + (n > 1 ? 's' : '') + ' · ' + esc(BASK.items.map(function (i) { return i.size; }).join(', ')) + '</small></div>' +
+    el.innerHTML = '<div class="t"><b>Ask ' + esc(BASK.store) + '</b><small>' + n + ' pc' + (n > 1 ? 's' : '') + ' · ' + esc(sizesTxt(BASK.items.map(function (i) { return i.size; }))) + '</small></div>' +
       (c ? '<a href="' + esc(tel(c.phone)) + '">📞 ' + esc(c.name || 'Call') + '</a>' : '') + '<button type="button" data-b="next">Next ›</button>';
   }
 
@@ -582,9 +597,12 @@
     R = R || { mode: S.set.mode || 'BILLED', them: '' };
     var st = BASK.store, cs = contactsOf(st);
     var h = '<div class="glass card"><div class="kick">Ask another store</div><div class="it">' + esc(st) + '</div>';
-    BASK.items.forEach(function (i, k) {
-      var a = askedFor(st, i.style, i.size);
-      h += '<div class="pc"><i>↓</i><div class="x"><b>' + esc(i.style) + '</b> · ' + esc(i.size) + (rs(i.mrp) ? ' · ' + inr(rs(i.mrp)) : '') + '</div><button class="rm" data-a="unask" data-v="' + k + '">×</button></div>';
+    var grp = [], seenG = {};
+    BASK.items.forEach(function (i) { var g = i.style + '|' + i.size; if (!seenG[g]) { seenG[g] = { i: i, n: 0 }; grp.push(seenG[g]); } seenG[g].n++; });
+    grp.forEach(function (g) {
+      var i = g.i, key = esc(i.style + '|' + i.size), a = askedFor(st, i.style, i.size);
+      h += '<div class="pc"><i>↓</i><div class="x"><b>' + esc(i.style) + '</b> · ' + esc(i.size) + (g.n > 1 ? ' <b>×' + g.n + '</b>' : '') + (rs(i.mrp) ? ' · ' + inr(rs(i.mrp) * g.n) : '') + '</div>' +
+        '<button class="rm" data-a="unask" data-v="' + key + '" aria-label="One less">' + (g.n > 1 ? '−' : '×') + '</button><button class="rm" data-a="moreask" data-v="' + key + '" aria-label="One more">+</button></div>';
       if (a.length) h += '<div class="pchk amb" style="margin:4px 0 6px">' + (a[0].got
         ? esc(first(a[0].by)) + ' already received this from ' + esc(st) + ' at ' + esc(when(a[0].at)) + ' — their stock list still shows it until the next upload'
         : esc(first(a[0].by)) + ' already asked ' + esc(st) + ' for this at ' + esc(when(a[0].at))) + '. Ask only if they confirm one more piece.</div>';
@@ -752,7 +770,9 @@
       case 'dthem': D.them = v; D.typing = false; return draw();
       case 'dthemtype': D.typing = true; D.them = ''; draw(); var ti = $('ist-them'); if (ti) ti.focus(); return;
       case 'save': return saveScan();
-      case 'unask': BASK.items.splice(Number(v), 1); if (!BASK.items.length) { BASK.store = ''; R = null; } saveBask(); return draw();
+      case 'unask': for (var ui = BASK.items.length - 1; ui >= 0; ui--) if (BASK.items[ui].style + '|' + BASK.items[ui].size === v) { BASK.items.splice(ui, 1); break; }
+        if (!BASK.items.length) { BASK.store = ''; R = null; } saveBask(); return draw();
+      case 'moreask': var mi = BASK.items.filter(function (x) { return x.style + '|' + x.size === v; })[0]; if (mi) BASK.items.push(JSON.parse(JSON.stringify(mi))); saveBask(); return draw();
       case 'callset': if (R) { R.them = v; R.typing = false; setTimeout(draw, 300); } return;     // the tel: link dials
       case 'sphone': return storePhone();
       case 'them': R.them = v; R.typing = false; R.msg = ''; return draw();
@@ -789,7 +809,7 @@
     var st = BASK.store, items = BASK.items.slice(), seen = items.some(function (i) { return askedFor(st, i.style, i.size).length; });
     var t = localTicket(st, 'We requested', R.them, R.mode);
     items.forEach(function (i, k) { t.pieces.push({ n: k + 1, dir: 'IN', state: 'WAITING', style: i.style, barcode: i.barcode, size: i.size, mrp: i.mrp, desc: i.desc, reqBy: me(), reqAt: Date.now() }); });
-    enqueue({ fn: 'istRequest', by: me(), tmp: t.id, label: 'Ask ' + st + ' · ' + items.map(function (i) { return i.size; }).join(', '),
+    enqueue({ fn: 'istRequest', by: me(), tmp: t.id, label: 'Ask ' + st + ' · ' + sizesTxt(items.map(function (i) { return i.size; })),
       args: [{ id: '', store: st, pieces: items, by: me(), them: R.them, mode: R.mode, force: seen }] });
     BASK = { store: '', items: [] }; R = null; saveBask(); draw();
     toast({ text: '✓ Asked ' + st, ms: 9000, btns: [{ label: '🛵 Porter', go: function () { porter(t.id); } }, { label: '↑ Send ours', go: function () { scan('OUT', TMP[t.id] || t.id); } }] });
@@ -806,11 +826,13 @@
     var isNew = !t; if (isNew) t = localTicket(D.store, type === 'THEY' ? 'They requested' : 'We requested', D.them);
     var piece = { n: 0, dir: D.dir, state: 'DONE', style: D.style, barcode: D.code, size: D.size, mrp: rs(D.mrp) || '', desc: D.desc || '', by: me(), at: Date.now(), who: D.them };
     var w = D.n ? waiting(t).filter(function (p) { return String(p.n) === String(D.n); })[0] : null;
+    // same barcode again on THIS line is normal when it holds more than one piece (fills a waiting one, or OUT still short)
+    var more = !isNew && (!!w || (D.dir === 'OUT' && isWe(t) && outs(t).length < ins(t).length));
     if (w) { for (var k in piece) if (k !== 'n') w[k] = piece[k] || w[k]; }
     else { piece.n = live(t).length + 100; t.pieces.push(piece); }
     if (D.them && String(t.them).indexOf(D.them) < 0) t.them = t.them ? t.them + ' · ' + D.them : D.them;
     enqueue({ fn: 'istScan', by: me(), tmp: isNew ? t.id : '', label: (D.dir === 'OUT' ? 'Sent ' : 'Received ') + D.style + ' · ' + D.size,
-      args: [{ dir: D.dir, id: isNew ? '' : t.id, n: w ? w.n : '', store: D.store, type: type, style: D.style, barcode: D.code, size: D.size, mrp: rs(D.mrp) || '', desc: D.desc || '', by: me(), them: D.them, force: false }] });
+      args: [{ dir: D.dir, id: isNew ? '' : t.id, n: w ? w.n : '', store: D.store, type: type, style: D.style, barcode: D.code, size: D.size, mrp: rs(D.mrp) || '', desc: D.desc || '', by: me(), them: D.them, force: more }] });
     var dir = D.dir, tid = t.id; D = null; WAIT = false; draw();
     var nx = next(t);
     toast({ text: '✓ ' + (dir === 'OUT' ? 'Sent' : 'Received') + (nx && nx.a === 'bill' ? ' · add the bill' : ''), ms: 7000,
