@@ -1,5 +1,7 @@
 /*
  * CK Stock Check · IST tab · ist.js · v3.1.0 · 17 Dec 2026
+ * v3.2.0: HOW MANY? On Send / Receive, tap 1 · 2 · 3 · 4 under the piece — one scan saves that many of the same barcode
+ *         (3 asked → 3 sent in one go). A line that got more than it sent now says “Send 2 more” before the bill.
  * v3.1.0: MORE THAN ONE PIECE OF A SIZE. Search → Ask: each tap adds one more piece (✓ ×2, ✓ ×3), up to what that
  *         store shows; one more tap clears it (Undo). The Ask card has − / + per size. The line shows "42 ×3 coming".
  *         Receiving / sending the 2nd and 3rd piece with the SAME barcode on that line no longer stops at
@@ -80,12 +82,15 @@
     var sum = function (a) { return a.reduce(function (s, p) { return s + rs(p.mrp); }, 0); };
     return { no: o.length, ni: i.length, out: sum(o), inn: sum(i), unknown: o.concat(i).some(function (p) { return !rs(p.mrp); }) };
   }
+  /** we asked for more pieces than we have sent, and the value is not matched yet → how many still to send */
+  function short(t) { return t.status === 'OPEN' && isWe(t) && outs(t).length && !gapOver(t) ? Math.max(0, ins(t).length - outs(t).length) : 0; }
   function gapOver(t) { var x = totals(t); return x.no && x.ni && !x.unknown && x.out >= x.inn; }
   function priceGap(t) { var x = totals(t); return x.no && x.ni && !x.unknown && !waiting(t).length && x.out !== x.inn ? x : null; }
   function next(t) {                                   // the ONE next step of a line
     if (t.status !== 'OPEN') return null;
     if (isWe(t) && !outs(t).length) return { a: 'out', label: '↑ Send our piece' };
     if (waiting(t).length) return { a: 'in', label: '↓ Receive', soft: true };
+    if (short(t)) return { a: 'out', label: '↑ Send ' + short(t) + ' more' };
     if (!isWe(t) && !ins(t).length) return { a: 'in', label: '↓ Receive their piece', soft: true };
     if (!billsDone(t)) return { a: 'bill', label: 'Add bill no.' };
     return null;
@@ -97,6 +102,7 @@
     var a = ageDays(t), late = a >= (S.set.late || 2);
     if (isWe(t) && !outs(t).length) return [late ? a + ' days · send' : 'Send ours', late ? 'red' : ''];
     if (waiting(t).length) return [late ? a + ' days · coming' : 'Coming', late ? 'red' : ''];
+    if (short(t)) return ['Send ' + short(t) + ' more', 'red'];
     if (!isWe(t) && !ins(t).length) return [late ? a + ' days · theirs due' : 'Theirs due', late ? 'red' : ''];
     if (!billsDone(t)) return ['Bill pending', 'red'];
     return ['Open', ''];
@@ -505,7 +511,7 @@
   function take(code) {
     code = String(code || '').trim(); if (!code) return;
     if (!D) D = { dir: 'OUT', id: null };
-    D.code = code; D.style = ''; D.size = ''; D.mrp = ''; D.desc = ''; D.found = false; D.pan = false; D.amb = null; D.looking = false; D.msg = '';
+    D.code = code; D.qty = 1; D.style = ''; D.size = ''; D.mrp = ''; D.desc = ''; D.found = false; D.pan = false; D.amb = null; D.looking = false; D.msg = '';
     if (!D.fromLine) { D.n = ''; }
     var r = null;
     try { r = window.__ck && window.__ck.lookup ? window.__ck.lookup(code) : null; } catch (e) {}
@@ -669,15 +675,16 @@
         '<button class="chip' + (D.typing ? ' on' : '') + '" data-a="dthemtype">+ Other</button></div>';
       if (D.typing || (!names.length && !D.them)) h += '<input class="f" id="ist-them" placeholder="Their name" autocapitalize="words" value="' + esc(D.them || '') + '">';
     }
+    if (D.style && D.size) h += '<div class="q">How many of this piece?</div><span class="tog" style="margin-top:0">' + [1, 2, 3, 4].map(function (n) { return '<button type="button" data-a="qty" data-v="' + n + '" class="' + ((D.qty || 1) === n ? 'on' : '') + '">' + n + '</button>'; }).join('') + '</span>';
     var v = valueLine(); if (v) h += '<div class="pchk ' + v.cls + '">' + v.text + '</div>';
-    h += '<button class="cta" data-a="save">' + (D.dir === 'OUT' ? 'Save · sent' : 'Save · received') + '</button>' + (D.msg ? '<div class="pchk bad">' + esc(D.msg) + '</div>' : '') +
+    h += '<button class="cta" data-a="save">' + (D.dir === 'OUT' ? 'Save · sent' : 'Save · received') + ((D.qty || 1) > 1 ? ' ×' + D.qty : '') + '</button>' + (D.msg ? '<div class="pchk bad">' + esc(D.msg) + '</div>' : '') +
       '<button class="ghost" data-a="x">Cancel</button></div>';
     return h;
   }
   /** only the TOTAL value must match (any style / category may be the replacement) — warned, never blocked */
   function valueLine() {
     var t = D && D.id ? find(D.id) : null; if (!t) return null;
-    var x = totals(t, { dir: D.dir, mrp: rs(D.mrp), fill: D.dir === 'IN' ? D.n : '' });
+    var x = totals(t, { dir: D.dir, mrp: rs(D.mrp) * (D.qty || 1), fill: D.dir === 'IN' ? D.n : '' });
     if (!x.no || !x.ni) return null;
     if (x.unknown) return { cls: 'amb', text: 'MRP missing on a piece — check the tag.' };
     if (x.out === x.inn) return { cls: 'ok', text: '✓ Same value both ways · ' + inr(x.out) };
@@ -769,6 +776,7 @@
       case 'otherstore': D.other = true; D.store = ''; draw(); var si = $('ist-store'); if (si) si.focus(); return;
       case 'dthem': D.them = v; D.typing = false; return draw();
       case 'dthemtype': D.typing = true; D.them = ''; draw(); var ti = $('ist-them'); if (ti) ti.focus(); return;
+      case 'qty': D.qty = Number(v) || 1; return draw();
       case 'save': return saveScan();
       case 'unask': for (var ui = BASK.items.length - 1; ui >= 0; ui--) if (BASK.items[ui].style + '|' + BASK.items[ui].size === v) { BASK.items.splice(ui, 1); break; }
         if (!BASK.items.length) { BASK.store = ''; R = null; } saveBask(); return draw();
@@ -824,18 +832,23 @@
     if (D.msg) return draw();
     var t = D.id ? find(D.id) : null, type = D.dir === 'IN' ? 'WE' : 'THEY';
     var isNew = !t; if (isNew) t = localTicket(D.store, type === 'THEY' ? 'They requested' : 'We requested', D.them);
-    var piece = { n: 0, dir: D.dir, state: 'DONE', style: D.style, barcode: D.code, size: D.size, mrp: rs(D.mrp) || '', desc: D.desc || '', by: me(), at: Date.now(), who: D.them };
-    var w = D.n ? waiting(t).filter(function (p) { return String(p.n) === String(D.n); })[0] : null;
-    // same barcode again on THIS line is normal when it holds more than one piece (fills a waiting one, or OUT still short)
-    var more = !isNew && (!!w || (D.dir === 'OUT' && isWe(t) && outs(t).length < ins(t).length));
-    if (w) { for (var k in piece) if (k !== 'n') w[k] = piece[k] || w[k]; }
-    else { piece.n = live(t).length + 100; t.pieces.push(piece); }
+    var qty = Math.max(1, Math.min(4, D.qty || 1)), saved = 0;
+    for (var c = 0; c < qty; c++) {
+      var piece = { n: 0, dir: D.dir, state: 'DONE', style: D.style, barcode: D.code, size: D.size, mrp: rs(D.mrp) || '', desc: D.desc || '', by: me(), at: Date.now(), who: D.them };
+      var w = c === 0 && D.n ? waiting(t).filter(function (p) { return String(p.n) === String(D.n); })[0] : null;
+      if (!w && c > 0 && D.dir === 'IN') { var ww = waiting(t); w = ww.filter(function (p) { return D.code && p.barcode === D.code; })[0] || ww.filter(function (p) { return p.style === D.style && String(p.size) === String(D.size); })[0] || ww[0] || null; }
+      // same barcode again on THIS line is normal when it holds more than one piece (fills a waiting one, or OUT still short) — and always for the 2nd, 3rd… of one save
+      var more = c > 0 || (!isNew && (!!w || (D.dir === 'OUT' && isWe(t) && outs(t).length < ins(t).length)));
+      if (w) { for (var k in piece) if (k !== 'n') w[k] = piece[k] || w[k]; }
+      else { piece.n = live(t).length + 100 + c; t.pieces.push(piece); }
+      enqueue({ fn: 'istScan', by: me(), tmp: isNew && c === 0 ? t.id : '', label: (D.dir === 'OUT' ? 'Sent ' : 'Received ') + D.style + ' · ' + D.size + (qty > 1 ? ' (' + (c + 1) + ' of ' + qty + ')' : ''),
+        args: [{ dir: D.dir, id: isNew && c === 0 ? '' : t.id, n: w ? w.n : '', store: D.store, type: type, style: D.style, barcode: D.code, size: D.size, mrp: rs(D.mrp) || '', desc: D.desc || '', by: me(), them: D.them, force: more }] });
+      saved++;
+    }
     if (D.them && String(t.them).indexOf(D.them) < 0) t.them = t.them ? t.them + ' · ' + D.them : D.them;
-    enqueue({ fn: 'istScan', by: me(), tmp: isNew ? t.id : '', label: (D.dir === 'OUT' ? 'Sent ' : 'Received ') + D.style + ' · ' + D.size,
-      args: [{ dir: D.dir, id: isNew ? '' : t.id, n: w ? w.n : '', store: D.store, type: type, style: D.style, barcode: D.code, size: D.size, mrp: rs(D.mrp) || '', desc: D.desc || '', by: me(), them: D.them, force: more }] });
     var dir = D.dir, tid = t.id; D = null; WAIT = false; draw();
     var nx = next(t);
-    toast({ text: '✓ ' + (dir === 'OUT' ? 'Sent' : 'Received') + (nx && nx.a === 'bill' ? ' · add the bill' : ''), ms: 7000,
+    toast({ text: '✓ ' + (dir === 'OUT' ? 'Sent' : 'Received') + (saved > 1 ? ' ×' + saved : '') + (nx && nx.a === 'bill' ? ' · add the bill' : ''), ms: 7000,
       btns: [{ label: 'Scan another', go: function () { scan(dir, TMP[tid] || tid); } }].concat(nx && nx.a === 'bill' ? [{ label: 'Bill', go: function () { OPEN_ID = TMP[tid] || tid; draw(); } }] : []) });
   }
   function saveBill(id) {
