@@ -1,5 +1,10 @@
 /*
- * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v2.2 · 16 Dec 2026
+ * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v2.3 · 17 Dec 2026
+ * v2.3: speed + no flicker. Opens instantly from the last list kept on the phone, then updates in the background.
+ *       Taps (No trip needed, Save trip, Delete, fare, make urgent) show at once; the sheet is written in parallel behind.
+ *       A background refresh can no longer bring back something you just cleared. Screen redraws only when it changed.
+ *       "No trip needed" now removes the store from Porter completely (until a new piece is scanned out).
+ *       Refresh is a bold icon (spins while loading). "1 pc" / "₹0".
  * v2.2: Delete trip (Done today + On the way, tap twice). Writes "Porter cancel <bookedMs> <ms>" on each IST of the trip;
  *       that booking is then ignored everywhere (trips, spent, claim, on the way). Undo = delete that note part in the sheet.
  * v2.1: only OUR requests (We requested) go to Porter. When another store asks us, THEY book and pay:
@@ -29,6 +34,8 @@
   var PDFLIB = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js';
   var T = { t: [], contacts: null, phones: {}, set: {}, at: 0, loading: false, err: '' };
   var VIEW = false, BOOK = {}, F = {}, SAVING = {}, OPEN = {}, TRIP = '', BUSY = '', CLAIM = null, PEND = null;
+  var PW = {}, WS = 0, LAST = '', CACHE_KEY = 'ck_trips_cache_v1';      // PW: notes still being written, per IST id
+  (function () { try { var c = JSON.parse(ls(CACHE_KEY) || 'null'); if (c && c.t && Date.now() - c.at < 3 * 864e5) { T.t = c.t; T.contacts = c.contacts || null; T.phones = c.phones || {}; T.set = c.set || {}; T.at = 1; } } catch (e) {} })();
 
   // ---------- helpers
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -95,7 +102,7 @@
     if (open && !isWe(t) && !ins.length) pick.push({ txt: 'Their replacement', state: 'coming' });
     var ready = drop.some(function (d) { return d.state === 'ready'; }), pending = pick.length > 0 || drop.some(function (d) { return d.state === 'to scan'; });
     var need = ready || (!b && pending);
-    var shown = !!b && open && pending;
+    var shown = !!b && !b.none && open && pending;          // "No trip needed" = gone from Porter
     return { drop: drop, pick: pick, need: need, any: need || shown, booked: b };
   }
   function recent(t) { return t.status === 'OPEN' || (t.status === 'CLOSED' && Date.now() - (t.closedMs || 0) < 2 * 864e5); }
@@ -152,7 +159,11 @@
   css.textContent =
     '#vTrips .hd{display:flex;justify-content:space-between;align-items:baseline;margin:0 4px 12px}' +
     '#vTrips .hd b{font-size:28px;font-weight:600;letter-spacing:-.03em;line-height:1}#vTrips .hd span{font-size:12px;color:var(--muted)}' +
-    '#vTrips .hd button{border:0;background:none;font:inherit;font-size:12px;color:var(--muted);cursor:pointer;padding:4px 0 4px 10px}' +
+    '#vTrips .hd span{display:flex;align-items:center}' +
+    '#vTrips .hd .rf{border:0;background:none;cursor:pointer;padding:6px 0 6px 12px;margin:-6px 0;color:var(--ink);line-height:0;touch-action:manipulation}' +
+    '#vTrips .hd .rf svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}' +
+    '#vTrips .hd .rf.spin svg{animation:trSpin .8s linear infinite}@keyframes trSpin{to{transform:rotate(360deg)}}' +
+    '#vTrips .hd .rf:active svg{transform:scale(.88)}' +
     '#vTrips .gl{background:rgba(255,255,255,.66);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);border-radius:22px;box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 .5px rgba(255,255,255,.6),0 10px 30px rgba(22,21,20,.07)}' +
     '#vTrips .day{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:5px;margin-bottom:6px}' +
     '#vTrips .day div{text-align:center;padding:8px 0;border-radius:17px}' +
@@ -254,13 +265,20 @@
   // ---------- data
   function load() {
     var p = pin(); if (!p) { T.err = 'Open Stock Check with the store PIN first.'; if (VIEW) draw(); return; }
-    if (T.loading) return; T.loading = true;
+    if (T.loading) return; T.loading = true; if (VIEW) draw();
+    var w0 = WS;
     call('istList', [p]).then(function (r) {
       T.loading = false;
+      if (WS !== w0) { setTimeout(load, 250); return; }   // a tap was saved meanwhile: this list may be older than it, fetch again
       if (!r || !r.ok) { T.err = (r && (r.message || r.error)) || 'No answer from the sheet.'; if (VIEW) draw(); return; }
-      T.err = ''; T.t = r.tickets || []; T.contacts = r.contacts || null; T.phones = r.phones || {}; T.set = r.settings || {}; T.at = Date.now();
+      T.err = ''; T.t = keepPending(r.tickets || []); T.contacts = r.contacts || null; T.phones = r.phones || {}; T.set = r.settings || {}; T.at = Date.now();
+      try { lsw(CACHE_KEY, JSON.stringify({ at: T.at, t: r.tickets || [], contacts: T.contacts, phones: T.phones, set: T.set })); } catch (e) {}
       badge(); if (VIEW && !typing()) draw();
-    }, function () { T.loading = false; T.err = navigator.onLine === false ? '📵 No internet. Porter needs signal.' : 'Could not reach the sheet. Tap Refresh.'; if (VIEW) draw(); });
+    }, function () { T.loading = false; T.err = navigator.onLine === false ? '📵 No internet. Showing the last list; changes need signal.' : 'Could not reach the sheet. Tap ↻ to try again.'; if (VIEW) draw(); });
+  }
+  function keepPending(list) {                       // a note we are still writing stays on screen, whatever the sheet says
+    list.forEach(function (t) { (PW[t.id] || []).forEach(function (n) { if (String(t.note || '').indexOf(n) < 0) { t.note = (t.note ? t.note + ' · ' : '') + n; t.__tk = null; } }); });
+    return list;
   }
   function typing() { var a = document.activeElement; return !!(a && a.tagName === 'INPUT' && $('vTrips') && $('vTrips').contains(a)); }
   setInterval(function () { if (document.hidden || typing() || BUSY) return; if (Date.now() - T.at > (VIEW ? 30000 : 120000)) load(); else if (VIEW) draw(); }, 15000);
@@ -277,19 +295,19 @@
     var el = $('vTrips'); if (!el) return;
     var gs = groups(), urg = gs.filter(function (g) { return g.urgent; }), eve = gs.filter(function (g) { return !g.urgent && !g.booked; }), way = gs.filter(function (g) { return g.booked; });
     var tr = trips(), spent = tr.reduce(function (s, x) { return s + (x.fare || 0); }, 0), now = Date.now();
-    var h = '<div class="hd"><b>Porter</b><span>' + esc(dayName(now)) + ' · ' + hm(now) + '<button type="button" data-a="refresh">' + (T.loading ? 'Loading…' : 'Refresh') + '</button></span></div>';
+    var h = '<div class="hd"><b>Porter</b><span>' + esc(dayName(now)) + ' · ' + hm(now) + '<button type="button" class="rf' + (T.loading ? ' spin' : '') + '" data-a="refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg></button></span></div>';
     if (T.err) h += '<div class="note bad">' + esc(T.err) + '</div>';
     if (!me()) h += '<div class="note">Open <b>IST</b> once and tap your name. Trips are saved under it.</div>';
     h += scTip();
     var late = now >= clock(CUT), due = now >= clock(START);
     h += '<div class="gl day"><div class="' + (urg.length ? 'red' : '') + '"><b>' + urg.length + '</b><small>Urgent</small></div>' +
       '<div class="' + (eve.length && late ? 'red' : eve.length && due ? 'amb' : '') + '"><b>' + eve.length + '</b><small>Evening run</small></div>' +
-      '<div><b>' + tr.length + '</b><small>Trips today</small></div><div><b>' + (spent ? inr(spent) : '—') + '</b><small>Spent</small></div></div>';
+      '<div><b>' + tr.length + '</b><small>Trips today</small></div><div><b>' + inr(spent) + '</b><small>Spent</small></div></div>';
     if (urg.length) {
       h += '<div class="sh"><b class="red">Urgent · customer waiting</b><span>book within 10 min</span></div>';
       urg.forEach(function (g) { h += card(g, true); });
     }
-    h += '<div class="sh"><b>Evening run · book by ' + ampm(CUT) + '</b><span>' + (eve.length ? eve.length + ' store' + (eve.length > 1 ? 's' : '') + ' · ' + pcs(eve) + ' pcs' : '') + '</span></div>';
+    h += '<div class="sh"><b>Evening run · book by ' + ampm(CUT) + '</b><span>' + (eve.length ? eve.length + ' store' + (eve.length > 1 ? 's' : '') + ' · ' + pcs(eve) + (pcs(eve) === 1 ? ' pc' : ' pcs') : '') + '</span></div>';
     if (eve.length && late) h += '<div class="note bad">Past ' + ampm(CUT) + ': book the evening run now, one trip per store.</div>';
     else if (eve.length && due) h += '<div class="note">Evening run time: book one Porter per store before ' + ampm(CUT) + '.</div>';
     if (eve.length) h += eve.map(function (g) { return BOOK[g.k] || OPEN[g.k] ? card(g, false) : rowCard(g); }).join('');
@@ -305,7 +323,7 @@
     h += doneToday(tr);
     h += '<div class="foot">Only our requests are here. When another store asks us, they book and pay. Urgent: book within 10 min. Evening run: one Porter per store. No bill copy, no claim.</div>';
     if (IOS && ls(SC_KEY) === '1') h += '<div class="lks"><button class="lk" data-a="screset">Porter not opening? Reset the shortcut</button></div>';
-    el.innerHTML = h;
+    if (h !== LAST || !el.innerHTML) { LAST = h; el.innerHTML = h; }
     badge();
   }
   function pcs(list) { return list.reduce(function (s, g) { return s + g.drops + g.picks; }, 0); }
@@ -435,12 +453,22 @@
   }
 
   // ---------- saving (each change = a note on every IST of the trip, through istInfo)
-  function noteAll(ids, note) {
-    var p = pin(), fails = 0;
-    T.t.forEach(function (t) { if (ids.indexOf(t.id) >= 0) { t.note = (t.note ? t.note + ' · ' : '') + note; t.__tk = null; } });   // shows at once
-    return ids.reduce(function (pr, id) {
-      return pr.then(function () { return call('istInfo', [p, { id: id, note: note, by: me() }]).then(function (r) { if (!r || !r.ok) fails++; }, function () { fails++; }); });
-    }, Promise.resolve()).then(function () { return fails; });
+  function noteAll(ids, note) {                        // shows at once; writes every IST in parallel; nothing flickers back
+    var p = pin(), fails = 0; WS++;
+    T.t.forEach(function (t) { if (ids.indexOf(t.id) >= 0) { t.note = (t.note ? t.note + ' · ' : '') + note; t.__tk = null; } });
+    ids.forEach(function (id) { (PW[id] = PW[id] || []).push(note); });
+    draw();
+    function done(id) { PW[id] = (PW[id] || []).filter(function (n) { return n !== note; }); if (!PW[id].length) delete PW[id]; }
+    return Promise.all(ids.map(function (id) {
+      return call('istInfo', [p, { id: id, note: note, by: me() }]).then(function (r) {
+        if (!r || !r.ok) throw 0;
+        if (r.ticket && r.ticket.note != null) T.t.forEach(function (t) { if (t.id === id) { t.note = r.ticket.note; t.__tk = null; } });
+        done(id); keepPending(T.t);
+      }).catch(function () {
+        fails++; done(id);
+        T.t.forEach(function (t) { if (t.id === id) { t.note = String(t.note || '').split(' · ').filter(function (x) { return x !== note; }).join(' · '); t.__tk = null; } });
+      });
+    })).then(function () { WS++; draw(); return fails; });
   }
   function saveTrip(g, none) {
     var k = g.k; if (SAVING[k]) return;

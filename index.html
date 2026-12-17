@@ -56,7 +56,24 @@ var API = 'https://script.google.com/macros/s/AKfycbxnplLqOkkOMAgtFl-e8nDNPk-ci0
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) { try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {} }
 
   // ---------- one call to the backend (same shape as google.script.run)
+  // istList is shared: IST, Porter and Photos each ask for it. One request in flight serves all three,
+  // and an answer under 4 s old is reused. Any write (anything else) makes the next istList fresh.
+  var SHARE = { p: null, g: 0, pg: -1, at: 0, txt: '' };
   function call(fn, args) {
+    if (fn !== 'istList') { SHARE.g++; SHARE.at = 0; return call1(fn, args); }
+    var clone = function (t) { return JSON.parse(t); }, g = SHARE.g;
+    if (SHARE.p && SHARE.pg === g) return SHARE.p.then(clone);
+    if (SHARE.txt && SHARE.at && Date.now() - SHARE.at < 4000) return Promise.resolve(clone(SHARE.txt));
+    var me = call1(fn, args).then(function (j) {
+      var t = JSON.stringify(j);
+      if (SHARE.g === g) { SHARE.txt = t; SHARE.at = Date.now(); }
+      if (SHARE.p === me) SHARE.p = null;
+      return t;
+    }, function (e) { if (SHARE.p === me) SHARE.p = null; throw e; });
+    SHARE.p = me; SHARE.pg = g;
+    return me.then(clone);
+  }
+  function call1(fn, args) {
     var ctl = window.AbortController ? new AbortController() : null, t = ctl ? setTimeout(function () { ctl.abort(); }, TIMEOUT) : 0;
     return fetch(API, { method: 'POST', body: JSON.stringify({ fn: fn, args: args || [] }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, redirect: 'follow', signal: ctl ? ctl.signal : undefined })
       .then(function (r) { clearTimeout(t); if (!r.ok) throw new Error('Server ' + r.status); return r.json(); })
@@ -151,7 +168,7 @@ var API = 'https://script.google.com/macros/s/AKfycbxnplLqOkkOMAgtFl-e8nDNPk-ci0
   ];
   function patch(html) {
     IST_FIX.forEach(function (f) { var h = swap(html, f); if (h) html = h; });
-    html = html.replace(/<\/body>/i, '<script src="ist.js?v=25"><\/script></body>');
+    html = html.replace(/<\/body>/i, '<script src="ist.js?v=26"><\/script></body>');
     SEARCH_FIX.forEach(function (f) { var h = swap(html, f); if (h) html = h; });   // any version of the app
     var done = [], orig = html;
     if (html.indexOf('function liveAllowed') < 0) return html;          // not the live scanner: no scanner edits
