@@ -160,13 +160,13 @@
   // ---------- styles
   var css = document.createElement('style');
   css.textContent =
-    '#vTrips .hd{display:flex;justify-content:space-between;align-items:baseline;margin:0 4px 12px}' +
+    '#vTrips .hd{display:flex;justify-content:space-between;align-items:center;margin:0 4px 12px}' +
     '#vTrips .hd b{font-size:28px;font-weight:600;letter-spacing:-.03em;line-height:1}#vTrips .hd span{font-size:12px;color:var(--muted)}' +
     '#vTrips .hd span{display:flex;align-items:center}' +
-    '#vTrips .hd .rf{border:0;background:none;cursor:pointer;padding:6px 0 6px 12px;margin:-6px 0;color:var(--ink);line-height:0;touch-action:manipulation}' +
-    '#vTrips .hd .rf svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}' +
+    '#vTrips .hd .rf{flex:none;display:grid;place-items:center;width:34px;height:34px;min-width:0;margin:0 0 0 10px;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.78);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);box-shadow:inset 0 0 0 .5px rgba(22,21,20,.1),0 2px 8px rgba(22,21,20,.06);color:var(--ink);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:transform .15s}' +
+    '#vTrips .hd .rf svg{display:block;width:16px;height:16px;margin:0;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}' +
     '#vTrips .hd .rf.spin svg{animation:trSpin .8s linear infinite}@keyframes trSpin{to{transform:rotate(360deg)}}' +
-    '#vTrips .hd .rf:active svg{transform:scale(.88)}' +
+    '#vTrips .hd .rf:active{transform:scale(.9)}' +
     '#vTrips .gl{background:rgba(255,255,255,.66);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);border-radius:22px;box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 .5px rgba(255,255,255,.6),0 10px 30px rgba(22,21,20,.07)}' +
     '#vTrips .day{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:5px;margin-bottom:6px}' +
     '#vTrips .day div{text-align:center;padding:8px 0;border-radius:17px}' +
@@ -304,7 +304,7 @@
     var el = $('vTrips'); if (!el) return;
     var gs = groups(), urg = gs.filter(function (g) { return g.urgent; }), eve = gs.filter(function (g) { return !g.urgent && !g.booked; }), way = gs.filter(function (g) { return g.booked; });
     var tr = trips(), spent = tr.reduce(function (s, x) { return s + (x.fare || 0); }, 0), now = Date.now();
-    var h = '<div class="hd"><b>Porter</b><span>' + esc(dayName(now)) + ' · ' + hm(now) + '<button type="button" class="rf' + (T.loading ? ' spin' : '') + '" data-a="refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg></button></span></div>';
+    var h = '<div class="hd"><b>Porter</b><span>' + esc(dayName(now)) + ' · ' + hm(now) + '<button type="button" class="rf' + (T.loading ? ' spin' : '') + '" data-a="refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button></span></div>';
     if (T.err) h += '<div class="note bad">' + esc(T.err) + '</div>';
     if (!me()) h += '<div class="note">Open <b>IST</b> once and tap your name. Trips are saved under it.</div>';
     h += scTip();
