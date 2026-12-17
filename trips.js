@@ -1,5 +1,8 @@
 /*
- * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v2.3 · 17 Dec 2026
+ * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v2.4 · 17 Dec 2026
+ * v2.4: tap anywhere on a store's card (evening run / urgent) opens Porter, same as Book.
+ *       Delete trip = ONE tap: gone at once, 5-second Undo, then written to the sheet. A saved change stays on screen
+ *       until the sheet list shows it (a slow refresh can no longer bring a deleted trip back).
  * v2.3: speed + no flicker. Opens instantly from the last list kept on the phone, then updates in the background.
  *       Taps (No trip needed, Save trip, Delete, fare, make urgent) show at once; the sheet is written in parallel behind.
  *       A background refresh can no longer bring back something you just cleared. Screen redraws only when it changed.
@@ -34,7 +37,7 @@
   var PDFLIB = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js';
   var T = { t: [], contacts: null, phones: {}, set: {}, at: 0, loading: false, err: '' };
   var VIEW = false, BOOK = {}, F = {}, SAVING = {}, OPEN = {}, TRIP = '', BUSY = '', CLAIM = null, PEND = null;
-  var PW = {}, WS = 0, LAST = '', CACHE_KEY = 'ck_trips_cache_v1';      // PW: notes still being written, per IST id
+  var PW = {}, PS = {}, DEL = {}, WS = 0, LAST = '', CACHE_KEY = 'ck_trips_cache_v1';      // PW: notes still being written, per IST id
   (function () { try { var c = JSON.parse(ls(CACHE_KEY) || 'null'); if (c && c.t && Date.now() - c.at < 3 * 864e5) { T.t = c.t; T.contacts = c.contacts || null; T.phones = c.phones || {}; T.set = c.set || {}; T.at = 1; } } catch (e) {} })();
 
   // ---------- helpers
@@ -189,6 +192,7 @@
     '#vTrips .cta.alt{background:rgba(255,255,255,.9);color:var(--ink);box-shadow:inset 0 0 0 .5px rgba(22,21,20,.14)}' +
     '#vTrips .cta.grn{background:var(--ok)}#vTrips .cta[disabled]{opacity:.45}' +
     '#vTrips .cta:active,#vTrips .sm:active{transform:scale(.97)}' +
+    '#vTrips .tapbook{cursor:pointer;-webkit-user-select:none;user-select:none;transition:transform .14s}#vTrips .tapbook:active:not(:has(button:active,a:active)){transform:scale(.985)}' +
     '#vTrips .row{display:flex;justify-content:space-between;align-items:center;gap:10px}' +
     '#vTrips .lst{padding:2px 14px}#vTrips .it{padding:12px 0;border-bottom:1px solid rgba(22,21,20,.07)}#vTrips .it:last-child{border-bottom:0}' +
     '#vTrips .it .n{font-size:14.5px;font-weight:600}#vTrips .it small{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}' +
@@ -276,8 +280,13 @@
       badge(); if (VIEW && !typing()) draw();
     }, function () { T.loading = false; T.err = navigator.onLine === false ? '📵 No internet. Showing the last list; changes need signal.' : 'Could not reach the sheet. Tap ↻ to try again.'; if (VIEW) draw(); });
   }
-  function keepPending(list) {                       // a note we are still writing stays on screen, whatever the sheet says
-    list.forEach(function (t) { (PW[t.id] || []).forEach(function (n) { if (String(t.note || '').indexOf(n) < 0) { t.note = (t.note ? t.note + ' · ' : '') + n; t.__tk = null; } }); });
+  function keepPending(list) {                       // a note we are writing (or just wrote) stays on screen, whatever an older list says
+    var now = Date.now();
+    list.forEach(function (t) {
+      var has = function (n) { return String(t.note || '').indexOf(n) >= 0; };
+      if (PS[t.id]) { PS[t.id] = PS[t.id].filter(function (x) { return !has(x.n) && now - x.at < 180000; }); if (!PS[t.id].length) delete PS[t.id]; }
+      (PW[t.id] || []).concat((PS[t.id] || []).map(function (x) { return x.n; })).forEach(function (n) { if (!has(n)) { t.note = (t.note ? t.note + ' · ' : '') + n; t.__tk = null; } });
+    });
     return list;
   }
   function typing() { var a = document.activeElement; return !!(a && a.tagName === 'INPUT' && $('vTrips') && $('vTrips').contains(a)); }
@@ -327,12 +336,9 @@
     badge();
   }
   function pcs(list) { return list.reduce(function (s, g) { return s + g.drops + g.picks; }, 0); }
-  function delBtn(key) {                               // first tap arms (6 s), second tap deletes
-    var armed = Date.now() - (F['del' + key] || 0) < 6000;
-    return '<button class="lk" data-a="deltrip" data-v="' + esc(key) + '"' + (armed ? ' style="color:var(--bad);font-weight:600"' : '') + '>' + (armed ? 'Tap again to delete' : 'Delete trip') + '</button>';
-  }
+  function delBtn(key) { return '<button class="lk" data-a="deltrip" data-v="' + esc(key) + '">Delete trip</button>'; }
   function rowCard(g) {
-    return '<div class="gl card" style="padding:12px 14px"><div class="row"><div style="min-width:0;cursor:pointer" data-a="open" data-k="' + esc(g.k) + '"><span style="font-size:15px;font-weight:600">' + esc(g.store) + '</span>' +
+    return '<div class="gl card tapbook" style="padding:12px 14px" data-a="book" data-k="' + esc(g.k) + '"><div class="row"><div style="min-width:0"><span style="font-size:15px;font-weight:600">' + esc(g.store) + '</span>' +
       '<small style="display:block;font-size:12px;color:var(--muted);margin-top:2px">' + summary(g) + ' ›</small></div>' +
       '<button class="sm" data-a="book" data-k="' + esc(g.k) + '">Book</button></div></div>';
   }
@@ -343,7 +349,7 @@
   }
   function card(g, isUrg) {
     var mins = isUrg ? Math.max(0, Math.round((Date.now() - g.since) / 60000)) : 0;
-    var h = '<div class="gl card"><div class="top"><b>' + esc(g.store) + '</b>' +
+    var h = '<div class="gl card' + (BOOK[g.k] ? '' : ' tapbook" data-a="book" data-k="' + esc(g.k)) + '"><div class="top"><b>' + esc(g.store) + '</b>' +
       (isUrg ? '<span class="tag red">Waiting ' + (mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min') + '</span>' : '<span class="tag">Evening run</span>') + '</div>';
     var drop = [], pick = [], who = {};
     g.ts.forEach(function (x) {
@@ -425,6 +431,7 @@
   function findTrip(key) { var tr = trips(); for (var i = 0; i < tr.length; i++) if (tr[i].key === key) return tr[i]; return null; }
   function onClick(e) {
     var b = e.target.closest('[data-a]'); if (!b) return;
+    var own = e.target.closest('a[href],input,textarea,select,label'); if (own && own !== b && b.contains(own)) return;   // 📞 chip, link, box: not the card
     var a = b.getAttribute('data-a'), k = b.getAttribute('data-k'), v = b.getAttribute('data-v');
     switch (a) {
       case 'refresh': load(); return draw();
@@ -459,11 +466,12 @@
     ids.forEach(function (id) { (PW[id] = PW[id] || []).push(note); });
     draw();
     function done(id) { PW[id] = (PW[id] || []).filter(function (n) { return n !== note; }); if (!PW[id].length) delete PW[id]; }
+    function saved(id) { (PS[id] = PS[id] || []).push({ n: note, at: Date.now() }); done(id); }
     return Promise.all(ids.map(function (id) {
       return call('istInfo', [p, { id: id, note: note, by: me() }]).then(function (r) {
         if (!r || !r.ok) throw 0;
         if (r.ticket && r.ticket.note != null) T.t.forEach(function (t) { if (t.id === id) { t.note = r.ticket.note; t.__tk = null; } });
-        done(id); keepPending(T.t);
+        saved(id); keepPending(T.t);
       }).catch(function () {
         fails++; done(id);
         T.t.forEach(function (t) { if (t.id === id) { t.note = String(t.note || '').split(' · ').filter(function (x) { return x !== note; }).join(' · '); t.__tk = null; } });
@@ -497,18 +505,39 @@
     CLAIM = null; draw();
   }
 
-  function delTrip(key) {
-    var i = String(key || '').lastIndexOf('|'); if (i < 0) return;
+  function delTrip(key) {                             // one tap: gone at once · 5 s Undo · then written to the sheet
+    var i = String(key || '').lastIndexOf('|'); if (i < 0 || DEL[key]) return;
     var k = key.slice(0, i), at = +key.slice(i + 1);
-    if (Date.now() - (F['del' + key] || 0) >= 6000) { F['del' + key] = Date.now(); draw(); setTimeout(draw, 6100); return; }
-    F['del' + key] = 0;
     if (!me()) return toast('Open IST once and tap your name first');
     var ids = [], store = '';
     T.t.forEach(function (t) { if (norm(t.store) === k && tokens(t).book.some(function (b) { return b.at === at; })) { ids.push(t.id); store = t.store; } });
     if (!ids.length) return draw();
-    TRIP = ''; CLAIM = null;
-    noteAll(ids, 'Porter cancel ' + at + ' ' + Date.now()).then(function (n) { toast(n ? '⚠ Not deleted on every IST: check signal and try again' : '✓ Trip deleted · ' + store); load(); });
-    draw();
+    var note = 'Porter cancel ' + at + ' ' + Date.now();
+    ids.forEach(function (id) { (PW[id] = PW[id] || []).push(note); });          // hide now (also through any refresh)
+    T.t.forEach(function (t) { if (ids.indexOf(t.id) >= 0) { t.note = (t.note ? t.note + ' · ' : '') + note; t.__tk = null; } });
+    function unhide() {
+      ids.forEach(function (id) { PW[id] = (PW[id] || []).filter(function (n) { return n !== note; }); if (!PW[id].length) delete PW[id]; });
+      T.t.forEach(function (t) { if (ids.indexOf(t.id) >= 0) { t.note = String(t.note || '').split(' · ').filter(function (x) { return x !== note; }).join(' · '); t.__tk = null; } });
+    }
+    TRIP = ''; CLAIM = null; WS++; draw();
+    DEL[key] = setTimeout(function () {
+      delete DEL[key]; unhide();                        // noteAll adds it back and writes it
+      noteAll(ids, note).then(function (n) { if (n) toast('⚠ Not deleted on every IST: check signal and try again'); load(); });
+    }, 5000);
+    undoToast('✓ Trip deleted · ' + store, function () { clearTimeout(DEL[key]); delete DEL[key]; unhide(); WS++; draw(); toast('Trip kept · ' + store); });
+  }
+  function undoToast(text, undo) {
+    var el = $('tripUndo');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'tripUndo';
+      el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));width:min(92%,440px);box-sizing:border-box;z-index:31;padding:8px 8px 8px 18px;border-radius:22px;font-size:13px;line-height:1.4;background:rgba(22,21,20,.92);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:10px;transition:opacity .2s';
+      document.body.appendChild(el);
+      el.addEventListener('click', function (e) { if (e.target.closest('button') && el.__u) { var u = el.__u; el.__u = null; el.style.opacity = '0'; el.style.pointerEvents = 'none'; u(); } });
+    }
+    var t0 = $('tripToast'); if (t0) t0.style.opacity = '0';
+    el.innerHTML = '<span>' + esc(text) + '</span><button type="button" style="flex:none;border:0;border-radius:16px;background:#fff;color:#161514;font:inherit;font-weight:600;padding:8px 16px">Undo</button>';
+    el.__u = undo; el.style.opacity = '1'; el.style.pointerEvents = 'auto';
+    clearTimeout(undoToast.t); undoToast.t = setTimeout(function () { el.__u = null; el.style.opacity = '0'; el.style.pointerEvents = 'none'; }, 5000);
   }
 
   // ---------- bill copies → Drive (PorterBills.gs)
