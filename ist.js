@@ -1,5 +1,8 @@
 /*
- * CK Stock Check · IST tab · ist.js · v3.1.0 · 17 Dec 2026
+ * CK Stock Check · IST tab · ist.js · v3.3.0 · 18 Dec 2026
+ * v3.3.0: a done IST stops showing on Search once it is no longer news: the stock list already counts it (ours for
+ *         a sent piece, Pan-India for a received one), or it cancels out (36 sent to GVK + 36 back from GVK), or 3 days.
+ *         Tab bar more solid; the page scrolls far enough that the last Ask button clears the bar.
  * v3.2.0: HOW MANY? On Send / Receive, tap 1 · 2 · 3 · 4 under the piece — one scan saves that many of the same barcode
  *         (3 asked → 3 sent in one go). A line that got more than it sent now says “Send 2 more” before the bill.
  * v3.1.0: MORE THAN ONE PIECE OF A SIZE. Search → Ask: each tap adds one more piece (✓ ×2, ✓ ×3), up to what that
@@ -62,6 +65,52 @@
   function find(id) { id = TMP[id] || id; for (var i = 0; i < S.t.length; i++) if (S.t[i].id === id) return S.t[i]; return null; }
   function first(n) { return String(n || '').trim().split(' ')[0]; }
   function fresh(at) { var ms = Number(at) || Date.parse(at) || 0; return ms > 0 && Date.now() - ms < 3 * 864e5; }   // before the next stock upload
+
+  // ---------- v3.3.0 · is a done IST piece still news? (Search hold note + "Received" on Ask)
+  // A done piece stops showing as soon as ANY of these is true:
+  //   · the stock list that counts it is newer than the scan (ours for a sent piece, Pan-India for a received one)
+  //   · it is cancelled out: a piece of the same style + size went the other way with the same store (36 sent, 36 back)
+  //   · 3 days have passed (the old rule — the safety net)
+  var MON3 = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+  function msOf(at) { return Number(at) || Date.parse(at) || 0; }
+  function day0(ms) { var d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
+  function dateIn(s) {                                  // "14 Dec", "16-Dec-2026", "16/12/2026" → ms, else 0
+    s = String(s || ''); var m = s.match(/\b(\d{1,2})[\s\-\/.]*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?:[\s\-,']*(\d{4}|\d{2})\b)?/i), y, d;
+    if (m) { y = m[3] ? +m[3] : new Date().getFullYear(); if (y < 100) y += 2000; d = new Date(y, MON3.indexOf(m[2].toLowerCase()), +m[1]); if (!m[3] && d.getTime() > Date.now() + 864e5) d.setFullYear(y - 1); return d.getTime(); }
+    m = s.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})\b/);
+    if (m) { y = +m[3]; if (y < 100) y += 2000; d = new Date(y, +m[2] - 1, +m[1]); return isNaN(d.getTime()) ? 0 : d.getTime(); }
+    return 0;
+  }
+  var FP = { ix: null, since: 0, day: 0 };
+  function ourList() {                                  // when did THIS phone's stock list last change, and the report's own date
+    var I = idx(); if (!I || !I.skus) return FP;
+    if (I === FP.ix) return FP;
+    var n = 0; for (var i = 0; i < I.skus.length; i++) n += Number(I.skus[i][4]) || 0;
+    var fp = I.skus.length + ':' + n + ':' + String(I.status || ''), was = readJ('ck_ist_stockfp', null), since = 0;
+    if (was && was.fp === fp) since = was.since || 0;
+    else { since = was ? Date.now() : 0; ls('ck_ist_stockfp', JSON.stringify({ fp: fp, since: since })); }   // first ever look: unknown (0)
+    FP = { ix: I, since: since, day: dateIn(I.status) };
+    return FP;
+  }
+  function panDay() { var h = document.querySelector('#out #pan'); var m = h && /PAN[\s-]*INDIA[^0-9A-Za-z]*([0-9]{1,2}\s*[A-Za-z]{3}[A-Za-z]*\s*[0-9]{0,4})/i.exec(h.textContent || ''); return m ? dateIn(m[1]) : 0; }
+  function counted(p) {                                 // true = the stock list that matters already shows this move
+    var at = msOf(p.at); if (!at) return false;
+    if (p.dir === 'IN') { var pd = panDay(); return !!pd && day0(pd) > day0(at); }
+    var o = ourList(); return (o.since > at) || (!!o.day && day0(o.day) > day0(at));
+  }
+  function evened() {                                   // done pieces cancelled out by the same style + size going the other way
+    var by = {}, hide = [];
+    S.t.forEach(function (t) {
+      if (t.status === 'CANCELLED') return;
+      live(t).forEach(function (p) {
+        if (p.dir === 'IN' ? p.state !== 'DONE' : t.status === 'OPEN') return;   // only pieces that really moved
+        var k = norm(t.store) + '|' + p.style + '|' + String(p.size).toUpperCase();
+        (by[k] = by[k] || { IN: [], OUT: [] })[p.dir === 'IN' ? 'IN' : 'OUT'].push(p);
+      });
+    });
+    Object.keys(by).forEach(function (k) { var g = by[k], n = Math.min(g.IN.length, g.OUT.length); hide = hide.concat(g.IN.slice(0, n), g.OUT.slice(0, n)); });
+    return hide;
+  }
 
   // ---------- one IST = one register line
   function live(t) { return (t.pieces || []).filter(function (p) { return p.state !== 'CANCELLED'; }); }
@@ -158,9 +207,10 @@
       if (norm(t.store) !== norm(store)) return;
       waiting(t).forEach(function (p) { if (p.style === style && String(p.size) === String(size)) hits.push({ id: t.id, by: p.reqBy || t.openedBy, at: p.reqAt || t.openedMs }); });
     });
+    var even = evened();
     S.t.forEach(function (t) {                         // already received from this store — their stock list still counts it
       if (t.status === 'CANCELLED' || norm(t.store) !== norm(store)) return;
-      got(t).forEach(function (p) { if (p.style === style && String(p.size) === String(size) && fresh(p.at)) hits.push({ id: t.id, by: p.by || t.openedBy, at: p.at, got: true }); });
+      got(t).forEach(function (p) { if (p.style === style && String(p.size) === String(size) && fresh(p.at) && !counted(p) && even.indexOf(p) < 0) hits.push({ id: t.id, by: p.by || t.openedBy, at: p.at, got: true }); });
     });
     return hits;
   }
@@ -261,6 +311,9 @@
     // the app's bottom tab bar as a floating glass pill
     '.seg{left:50%!important;right:auto!important;transform:translateX(-50%);width:min(92%,440px);bottom:calc(12px + env(safe-area-inset-bottom))!important;padding:6px!important;border-radius:999px;background:rgba(255,255,255,.6)!important;-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 .5px rgba(255,255,255,.6),0 10px 30px rgba(22,21,20,.10)}' +
     '.seg button{border-radius:999px!important;padding:8px 4px 6px!important}' +
+    '.seg{background:rgba(250,248,244,.86)!important}' +                                   // v3.3.0: dark cards no longer show through the bar
+    '.wrap{padding-bottom:calc(150px + env(safe-area-inset-bottom))!important}' +          // v3.3.0: last row scrolls clear of the bar
+    'body.istbar .wrap{padding-bottom:calc(210px + env(safe-area-inset-bottom))!important}' +
     '.seg button.on{background:rgba(255,255,255,.85)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.95)!important}';
   document.head.appendChild(css);
 
@@ -426,13 +479,15 @@
   function hold() {
     var out = $('out'), pan = out && out.querySelector('#pan'), sb = out && out.querySelector('.ptl b');
     var old = $('istHold'), style = sb ? sb.textContent.trim().toUpperCase() : '';
-    var lines = [];
+    var lines = [], even = style ? evened() : [];
     if (style) S.t.forEach(function (t) {
       var shut = t.status !== 'OPEN';
       if (t.status === 'CANCELLED' || (shut && !fresh(t.closedMs || t.openedMs))) return;
       var who = first(t.openedBy) || 'a teammate';
       live(t).forEach(function (p) {
         if (p.style !== style) return;
+        var moved = p.dir === 'IN' ? p.state === 'DONE' : shut;
+        if (moved && (even.indexOf(p) >= 0 || counted(p))) return;   // v3.3.0: no longer news
         if (p.dir === 'IN' && p.state === 'WAITING') lines.push('<b>' + esc(p.size) + '</b> · coming from ' + esc(t.store) + ' for ' + esc(who) + '’s customer');
         else if (p.dir === 'IN' && shut) lines.push('<b>' + esc(p.size) + '</b> · received from ' + esc(t.store) + ' ' + esc(when(p.at)) + ' — with us now; ' + esc(t.store) + '’s count still shows it until the next upload');
         else if (p.dir === 'IN') lines.push('<b>' + esc(p.size) + '</b> · arrived for ' + esc(who) + '’s customer — keep it aside');
@@ -469,7 +524,8 @@
   }
   function bar() {
     var el = $('istBar'); if (!el) return;
-    if (VIEW || !BASK.items.length) { el.className = 'hide'; return; }
+    var shown = !(VIEW || !BASK.items.length); document.body.classList.toggle('istbar', shown);
+    if (!shown) { el.className = 'hide'; return; }
     var c = contactsOf(BASK.store)[0], n = BASK.items.length;
     el.className = '';
     el.innerHTML = '<div class="t"><b>Ask ' + esc(BASK.store) + '</b><small>' + n + ' pc' + (n > 1 ? 's' : '') + ' · ' + esc(sizesTxt(BASK.items.map(function (i) { return i.size; }))) + '</small></div>' +
