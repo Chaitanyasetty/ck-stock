@@ -1,5 +1,7 @@
 /*
- * CK Stock Check · EOSS DISCOUNT · disc.js · v1.0 · 18 Dec 2026
+ * CK Stock Check · EOSS DISCOUNT · disc.js · v1.1 · 18 Dec 2026
+ * v1.1: the discount line and the sticker list use the sticker colours
+ *       (20% yellow · 30% blue · 40% purple); any other % stays black.
  * Loaded by the 2 loader lines at the end of ist.js. Talks to Disc.gs (call discList).
  *
  * 1. Every search / scan result gets one line under the product name:
@@ -27,6 +29,9 @@
   function tc(s) { return String(s || '').toLowerCase().replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }); }
   function idx() { try { return window.__ck && window.__ck.idx ? window.__ck.idx() : null; } catch (e) { return null; } }
   function has() { return !!(D && !D.none && D.n > 0); }
+  // sticker colours on the sheets in store (EOSS Dec 2026). Add a line here if a new % comes in.
+  var STK = { 20: ['y', 'Yellow'], 30: ['b', 'Blue'], 40: ['p', 'Purple'] };
+  function stk(p) { return STK[p] || null; }
 
   (function () { var s = ls(KEY); if (s) { try { D = JSON.parse(s); } catch (e) { D = null; } } })();
 
@@ -62,7 +67,8 @@
     var mrp = Number(res.item.mrp) || 0;
     if (d.mixed) return '<div class="dsc mx"><b>DISCOUNT VARIES</b><span>Scan the tag for this size</span></div>';
     if (!d.p) return '<div class="dsc fp"><b>FULL PRICE</b><span>' + (mrp ? rs(mrp) : '') + '</span></div>';
-    return '<div class="dsc on"><b>' + d.p + '% OFF</b><span>' + (mrp ? '<s>' + rs(mrp) + '</s>' + rs(mrp * (100 - d.p) / 100) : '') + '</span></div>';
+    var k = stk(d.p);
+    return '<div class="dsc on' + (k ? ' k' + k[0] : '') + '"><b>' + d.p + '% OFF' + (k ? '<small>' + k[1] + ' sticker</small>' : '') + '</b><span>' + (mrp ? '<s>' + rs(mrp) + '</s>' + rs(mrp * (100 - d.p) / 100) : '') + '</span></div>';
   }
 
   // ---------- put the line under the product name (the app redraws #out on every search)
@@ -135,11 +141,12 @@
     var keys = Object.keys(ps).map(Number).sort(function (a, b) { return a - b; });
     if (F.p !== 'all' && !ps[F.p]) F.p = 'all';
     var h = '<div class="dsch"><b>EOSS sticker list</b><button type="button" data-x="1" aria-label="Close">×</button></div>';
-    h += '<div class="dscc"><button type="button" data-p="all" class="' + (F.p === 'all' ? 'on' : '') + '">All</button>' + keys.map(function (p) { return '<button type="button" data-p="' + p + '" class="' + (String(F.p) === String(p) ? 'on' : '') + '">' + p + '% · ' + ps[p] + ' pcs</button>'; }).join('') + '</div>';
+    h += '<div class="dscc"><button type="button" data-p="all" class="' + (F.p === 'all' ? 'on' : '') + '">All</button>' + keys.map(function (p) { return '<button type="button" data-p="' + p + '" class="' + (String(F.p) === String(p) ? 'on' : '') + (stk(p) ? ' k' + stk(p)[0] : '') + '">' + p + '% · ' + ps[p] + ' pcs</button>'; }).join('') + '</div>';
     keys.filter(function (p) { return F.p === 'all' || String(F.p) === String(p); }).forEach(function (p) {
       var rs_ = L.rows.filter(function (r) { return r.p === p; }), cats = {};
       rs_.forEach(function (r) { (cats[r.cat] = cats[r.cat] || []).push(r); });
-      h += '<div class="dscp"><b>' + p + '% OFF</b><span>' + rs_.length + (rs_.length === 1 ? ' style · ' : ' styles · ') + ps[p] + ' pcs</span></div>';
+      var k = stk(p);
+      h += '<div class="dscp' + (k ? ' k' + k[0] : '') + '"><b>' + p + '% OFF' + (k ? '<small>' + k[1] + ' sticker</small>' : '') + '</b><span>' + rs_.length + (rs_.length === 1 ? ' style · ' : ' styles · ') + ps[p] + ' pcs</span></div>';
       Object.keys(cats).sort().forEach(function (c) {
         var cr = cats[c].sort(function (a, b) { return b.pcs - a.pcs; });
         h += '<div class="dscg">' + esc(c) + ' · ' + cr.reduce(function (a, r) { return a + r.pcs; }, 0) + ' pcs</div>';
@@ -158,8 +165,12 @@
     '.dsc{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:12px;padding:14px 16px;border-radius:14px}' +
     '.dsc b{font-size:22px;font-weight:700;letter-spacing:.02em;white-space:nowrap}' +
     '.dsc span{font-size:18px;font-weight:600;text-align:right;white-space:nowrap}' +
-    '.dsc s{font-size:14px;font-weight:400;opacity:.6;margin-right:8px}' +
+    '.dsc s{font-size:14px;font-weight:400;opacity:.65;margin-right:8px}' +
     '.dsc.on{background:var(--ink,#161514);color:#fff}' +
+    '.dsc b small,.dscp b small{display:block;font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;opacity:.75;margin-top:3px}' +
+    '.dsc.ky,.dscp.ky{background:#ffe014;color:#161514}.dsc.kb,.dscp.kb{background:#1f9de2;color:#161514}.dsc.kp,.dscp.kp{background:#9a6ee0;color:#161514}' +
+    '.dscc button.ky::before,.dscc button.kb::before,.dscc button.kp::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px;box-shadow:0 0 0 1px rgba(0,0,0,.15)}' +
+    '.dscc button.ky::before{background:#ffe014}.dscc button.kb::before{background:#1f9de2}.dscc button.kp::before{background:#9a6ee0}' +
     '.dsc.fp{background:var(--soft,#f3efe9);color:var(--ink,#161514)}.dsc.fp b{font-size:15px;letter-spacing:.16em}.dsc.fp span{font-size:15px;font-weight:500}' +
     '.dsc.mx{background:var(--amb-bg,#fbf1dc);color:var(--amb,#7a5200)}.dsc.mx b{font-size:15px;letter-spacing:.12em}.dsc.mx span{font-size:13px;font-weight:500}' +
     '.dscl{display:block;width:100%;margin:18px 0 0;height:48px;border:0;border-radius:12px;background:transparent;box-shadow:inset 0 0 0 1px var(--line,#e8e2d9);color:var(--ink,#161514);font:inherit;font-size:12px;font-weight:600;letter-spacing:.08em;cursor:pointer;touch-action:manipulation}' +
