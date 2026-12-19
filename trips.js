@@ -9,6 +9,7 @@
  *         One green "Booked · save trip"; fare optional; tracking link hidden until tapped; no Urgent/Evening toggle.
  *       · Big buttons: Move to evening run / Customer waiting, No trip needed (tap twice). Evening cards always open,
  *         countdown to the cut-off.
+ * v2.5.2: messages and pull-to-refresh are small light capsules at the top (no black banner over the buttons).
  * v2.5.1: buttons no longer cropped (the app's own button style is overridden); pull down refreshes only the
  *         current tab's lists instead of the phone reloading the whole app.
  * v2.4: Delete trip = ONE tap with 5-second Undo; a saved change stays on screen until the sheet list shows it.
@@ -238,7 +239,12 @@
     '#vTrips .acts .pill.red{background:var(--bad-bg)!important;color:var(--bad)!important}#vTrips .acts .pill.warn{background:var(--bad)!important;color:#fff!important}#vTrips .acts .pill:active{transform:scale(.97)}' +
     '#vTrips .cta{box-sizing:border-box;margin:0;letter-spacing:0;text-transform:none}' +
     'html,body{overscroll-behavior-y:none}' +
-    '#ptr{position:fixed;left:50%;top:calc(8px + env(safe-area-inset-top));z-index:40;transform:translate(-50%,-80px);padding:9px 16px;border-radius:999px;background:rgba(22,21,20,.9);color:#fff;font-size:13px;font-weight:600;pointer-events:none;white-space:nowrap;transition:transform .2s,opacity .2s;opacity:0}' +
+    '.ckcap{position:fixed;left:50%;top:calc(8px + env(safe-area-inset-top));z-index:40;box-sizing:border-box;width:max-content;max-width:calc(100% - 40px);display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:rgba(255,255,255,.86);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);box-shadow:inset 0 0 0 .5px rgba(22,21,20,.10),0 4px 16px rgba(22,21,20,.10);color:#161514;font:500 12.5px/1.3 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;letter-spacing:0;text-transform:none;white-space:nowrap;pointer-events:none;opacity:0;transform:translate(-50%,-14px) scale(.96);transition:opacity .18s ease,transform .22s cubic-bezier(.2,.8,.2,1)}' +
+    '.ckcap.on{opacity:1;transform:translate(-50%,0) scale(1)}.ckcap span{overflow:hidden;text-overflow:ellipsis}' +
+    '.ckcap.act{pointer-events:auto;padding:4px 4px 4px 14px}' +
+    '.ckcap button{flex:none;width:auto!important;height:28px!important;margin:0!important;padding:0 12px!important;border:0!important;border-radius:999px!important;background:#161514!important;color:#fff!important;font:600 12px/28px inherit!important;font-family:inherit!important;letter-spacing:0!important;text-transform:none!important;cursor:pointer}' +
+    '.ckcap i{flex:none;width:12px;height:12px;border-radius:50%;border:1.6px solid rgba(22,21,20,.2);border-top-color:#161514;animation:trSpin .7s linear infinite}' +
+    '.ckcap b{flex:none;font-weight:600;transition:transform .15s}' +
     '#pPlan .chip{min-height:46px}#pPlan .chip.on.u{background:var(--bad);color:#fff}#pPlan .chip.on.e{background:var(--ink);color:#fff}' +
     '#pPlan .meta{margin-top:6px}#pPlan.need .q,#pPlan.need .meta{color:var(--bad);font-weight:600}' +
     '#vTrips .row{display:flex;justify-content:space-between;align-items:center;gap:10px}' +
@@ -551,13 +557,13 @@
     noteAll(g.ts.map(function (x) { return x.t.id; }), note).then(function (fails) {
       SAVING[k] = false;
       if (fails && !none) setBook(k, true);            // keep the green button so it can be saved again
-      toast(fails ? '⚠ ' + fails + ' not saved: check signal and tap again' : none ? '✓ Removed · no trip · ' + g.store : '✓ Trip saved · ' + g.store + (fare ? '' : ' · add the fare with the bill'));
+      toast(fails ? '⚠ ' + fails + ' not saved: check signal and tap again' : none ? '✓ Removed · no trip · ' + g.store : '✓ Trip saved · ' + g.store);
       load();
     });
   }
   function plan(g, p) {
     noteAll(g.ts.map(function (x) { return x.t.id; }), 'Porter plan ' + p + ' ' + Date.now()).then(function (f) { if (f) toast('⚠ Not saved: check signal'); load(); });
-    toast(p === 'urgent' ? '🔴 ' + g.store + ' moved to Urgent' : '🌙 ' + g.store + ' moved to the evening run');
+    toast(p === 'urgent' ? g.store + ' · moved to Urgent' : g.store + ' · moved to Evening run');
   }
   function saveFare(key) {
     var x = findTrip(key); if (!x) return;
@@ -591,16 +597,15 @@
   function undoToast(text, undo) {
     var el = $('tripUndo');
     if (!el) {
-      el = document.createElement('div'); el.id = 'tripUndo';
-      el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));width:min(92%,440px);box-sizing:border-box;z-index:31;padding:8px 8px 8px 18px;border-radius:22px;font-size:13px;line-height:1.4;background:rgba(22,21,20,.92);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:10px;transition:opacity .2s';
-      document.body.appendChild(el);
-      el.addEventListener('click', function (e) { if (e.target.closest('button') && el.__u) { var u = el.__u; el.__u = null; el.style.opacity = '0'; el.style.pointerEvents = 'none'; u(); } });
+      el = cap('tripUndo');
+      el.addEventListener('click', function (e) { if (e.target.closest('button') && el.__u) { var u = el.__u; el.__u = null; el.className = 'ckcap act'; u(); } });
     }
-    var t0 = $('tripToast'); if (t0) t0.style.opacity = '0';
-    el.innerHTML = '<span>' + esc(text) + '</span><button type="button" style="flex:none;border:0;border-radius:16px;background:#fff;color:#161514;font:inherit;font-weight:600;padding:8px 16px">Undo</button>';
-    el.__u = undo; el.style.opacity = '1'; el.style.pointerEvents = 'auto';
-    clearTimeout(undoToast.t); undoToast.t = setTimeout(function () { el.__u = null; el.style.opacity = '0'; el.style.pointerEvents = 'none'; }, 5000);
+    var t0 = $('tripToast'); if (t0) t0.className = 'ckcap';
+    el.innerHTML = '<span>' + esc(text) + '</span><button type="button">Undo</button>';
+    el.__u = undo; el.className = 'ckcap act on';
+    clearTimeout(undoToast.t); undoToast.t = setTimeout(function () { el.__u = null; el.className = 'ckcap act'; }, 5000);
   }
+
 
   // ---------- bill copies → Drive (PorterBills.gs)
   function onFile(e) {
@@ -723,16 +728,18 @@
       'Garments for exchange: handle with care. ' + g.ts.map(function (x) { return x.t.id; }).join(', ');
   }
   function porter(g) {
-    var text = tripNote(g), done = function () { toast('✓ Trip note copied: paste it in Porter'); setTimeout(openPorter, 500); };
+    var text = tripNote(g), done = function () { toast('Trip note copied · paste in Porter'); setTimeout(openPorter, 500); };
     try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, function () { fb(); done(); }); return; } } catch (e) {}
     fb(); done();
     function fb() { var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); }
   }
-  function toast(text) {
-    var el = $('tripToast');
-    if (!el) { el = document.createElement('div'); el.id = 'tripToast'; el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));width:min(92%,440px);box-sizing:border-box;z-index:30;padding:13px 18px;border-radius:22px;font-size:13px;line-height:1.4;background:rgba(22,21,20,.92);color:#fff;text-align:center;pointer-events:none;transition:opacity .2s'; document.body.appendChild(el); }
-    el.textContent = text; el.style.opacity = '1'; clearTimeout(toast.t); toast.t = setTimeout(function () { el.style.opacity = '0'; }, 4000);
+  function cap(id) { var el = $(id); if (!el) { el = document.createElement('div'); el.id = id; el.className = 'ckcap'; document.body.appendChild(el); } return el; }
+  function toast(text) {                               // small glass capsule at the top: never covers the buttons
+    var u = $('tripUndo'); if (u) { u.className = 'ckcap act'; u.__u = null; }
+    var el = cap('tripToast'); el.innerHTML = '<span>' + esc(text) + '</span>'; el.className = 'ckcap on';
+    clearTimeout(toast.t); toast.t = setTimeout(function () { el.className = 'ckcap'; }, 2200);
   }
+
   // ---------- from IST: go to that store's Porter card (never straight into the Porter app)
   function goPorter(store) {
     FOCUS = norm(store || ''); FOCUS_DONE = false;
@@ -798,9 +805,9 @@
     var y0 = -1, dy = 0, el = null, TH = 110;
     function tab() { var ids = ['vTrips', 'vIst', 'vHealth', 'vTransfers', 'vStyle']; for (var i = 0; i < ids.length; i++) { var x = $(ids[i]); if (x && !x.classList.contains('hide')) return ids[i]; } return ''; }
     function name(t) { return { vTrips: 'Porter', vIst: 'IST', vHealth: 'Health', vTransfers: 'Transfers', vStyle: 'Search' }[t] || 'this tab'; }
-    function pill() { if (!el) { el = document.createElement('div'); el.id = 'ptr'; document.body.appendChild(el); } return el; }
-    function show(text, off) { var p = pill(); p.textContent = text; p.style.opacity = '1'; p.style.transform = 'translate(-50%,' + (off || 0) + 'px)'; }
-    function hide(ms) { setTimeout(function () { if (el) { el.style.opacity = '0'; el.style.transform = 'translate(-50%,-80px)'; } }, ms || 0); }
+    function pill() { if (!el) { el = document.createElement('div'); el.id = 'ptr'; el.className = 'ckcap'; document.body.appendChild(el); } return el; }
+    function show(html) { var p = pill(); if (p.__h !== html) { p.innerHTML = html; p.__h = html; } p.className = 'ckcap on'; }
+    function hide(ms) { clearTimeout(hide.t); hide.t = setTimeout(function () { if (el) el.className = 'ckcap'; }, ms || 0); }
     document.addEventListener('touchstart', function (e) {
       y0 = -1; dy = 0;
       if (e.touches.length !== 1 || (window.scrollY || document.documentElement.scrollTop) > 0) return;
@@ -811,18 +818,18 @@
     document.addEventListener('touchmove', function (e) {
       if (y0 < 0) return;
       dy = e.touches[0].clientY - y0;
-      if (dy < 20) { if (el && el.style.opacity === '1') hide(); return; }
-      show(dy > TH ? '↻ Release to refresh ' + name(tab()) : '↓ Pull to refresh ' + name(tab()), Math.min(dy / 3, 30));
+      if (dy < 24) { if (el && /\bon\b/.test(el.className)) hide(); return; }
+      show(dy > TH ? '<b>↻</b><span>Release to refresh</span>' : '<b>↓</b><span>Pull to refresh ' + name(tab()) + '</span>');
     }, { passive: true });
     document.addEventListener('touchend', function () {
       if (y0 < 0) return; y0 = -1;
       if (dy <= TH) { hide(); return; }
       var t = tab();
-      show('Refreshing ' + name(t) + '…', 10);
+      show('<i></i><span>Refreshing</span>');
       if (t === 'vTrips') load();
       else if (t === 'vIst') { try { window.dispatchEvent(new Event('ck-ist-live')); } catch (e) {} }
       else { try { window.dispatchEvent(new Event('ck-ist-live')); } catch (e) {} }
-      setTimeout(function () { show('✓ ' + name(t) + ' up to date', 10); hide(900); }, 900);
+      setTimeout(function () { show('<b>✓</b><span>' + name(t) + ' updated</span>'); hide(1100); }, 900);
     }, { passive: true });
   })();
   window.__trips = { load: load, groups: groups, trips: trips, tokens: tokens };   // for testing
