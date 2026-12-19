@@ -28,6 +28,7 @@
 <script>
 /*
  * CK Stock Check · LIVE SCAN page (hosted outside Apps Script so the camera can read barcodes live)
+ * v1.6 · 19 Dec 2026 · FIREBASE ON for every phone by default (one phone off: ?fb=0)
  * v1.5 · 19 Dec 2026 · FIREBASE (fb.js) for IST + Porter, ON per phone with ?fb=1 (off: ?fb=0)
  * v1.4 · 13 Dec 2026 · IST tab (ist.js + Ist.gs): every piece going to / coming from another store, one scan
  * v1.3 · 22 Nov 2026 · SEARCH_FIX: the last 6–12 digits of a barcode now find the item too
@@ -60,11 +61,11 @@ var API = 'https://script.google.com/macros/s/AKfycbxnplLqOkkOMAgtFl-e8nDNPk-ci0
   // istList is shared: IST, Porter and Photos each ask for it. One request in flight serves all three,
   // and an answer under 4 s old is reused. Any write (anything else) makes the next istList fresh.
   var SHARE = { p: null, g: 0, pg: -1, at: 0, txt: '' };
-  // ---------- FIREBASE (fb.js) · 19 Dec 2026 · ON only on a phone opened once with ?fb=1 (off again: ?fb=0).
-  // IST + Porter tickets then live in Firebase: every phone sees a save at once. Everything else still goes to Apps Script.
+  // ---------- FIREBASE (fb.js) · 19 Dec 2026 · v1.6: ON for every phone by default (a phone can opt out with ?fb=0, back on with ?fb=1).
+  // IST + Porter tickets live in Firebase: every phone sees a save at once. Everything else still goes to Apps Script.
   var FB_LS = 'ck_fb', FB_FNS = { istList: 1, istRequest: 1, istScan: 1, istBill: 1, istDrop: 1, istInfo: 1, istCancel: 1, istClear: 1, istReopen: 1 };
-  (function () { var q = /[?&]fb=([01])/.exec(location.search); if (q) ls(FB_LS, q[1] === '1' ? '1' : null); })();
-  var FB_ON = ls(FB_LS) === '1', FB_API = null;
+  (function () { var q = /[?&]fb=([01])/.exec(location.search); if (q) ls(FB_LS, q[1]); })();
+  var FB_ON = ls(FB_LS) !== '0', FB_API = null;
   var FB_WAIT = FB_ON ? new Promise(function (ok) { window.__ckFbReg = function (a) { FB_API = a; ok(a); }; }) : null;
   function fb() {
     if (FB_API) return Promise.resolve(FB_API);

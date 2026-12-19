@@ -1,7 +1,7 @@
 /*
  * CK Stock Check · FIREBASE layer for IST + Porter · fb.js · v1.0 · 19 Dec 2026
  * ---------------------------------------------------------------------------
- * ON only on a phone that opened the app once with  ?fb=1  (switch back with ?fb=0).
+ * ON for every phone by default since v1.6 (one phone off: ?fb=0, back on: ?fb=1).
  * With it ON, the IST calls below are answered by Firebase (project ck-store-os, Mumbai) instead of the sheet:
  *   istList · istRequest · istScan · istBill · istDrop · istInfo · istCancel · istClear · istReopen
  * Same answers, same shapes as Ist.gs / IstExtra.gs / IstReopen.gs, so ist.js, trips.js, photos.js, reopen.js need no change.
