@@ -2,7 +2,7 @@
  * Keeps the app shell, the barcode reader and the font on the phone, so Stock Check opens with no signal.
  * Stock data is NOT stored here: the app keeps its own stock list on the phone, as before.
  * Calls to the Google backend (PIN, stock sync, Pan-India) always go to the network, never to this cache. */
-var CACHE = 'ck-stock-v1';
+var CACHE = 'ck-stock-v2';   // v2 · 19 Dec 2026: Firebase SDK kept on the phone too
 var SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
@@ -19,7 +19,7 @@ self.addEventListener('fetch', function (e) {
       .catch(function () { return caches.match(r).then(function (m) { return m || caches.match('./'); }); }));
     return;
   }
-  if (/(^|\.)cdn\.jsdelivr\.net$|^fonts\.(googleapis|gstatic)\.com$/.test(u.hostname)) {   // barcode reader + font: saved copy first
+  if (/(^|\.)cdn\.jsdelivr\.net$|^fonts\.(googleapis|gstatic)\.com$/.test(u.hostname) || (u.hostname === 'www.gstatic.com' && u.pathname.indexOf('/firebasejs/') === 0)) {   // barcode reader + font: saved copy first
     e.respondWith(caches.match(r).then(function (m) {
       var net = fetch(r).then(function (res) { if (res && (res.ok || res.type === 'opaque')) { var cp = res.clone(); caches.open(CACHE).then(function (c) { c.put(r, cp); }); } return res; });
       return m || net;

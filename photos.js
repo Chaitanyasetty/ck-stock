@@ -64,6 +64,7 @@
     }, function () { L.loading = null; return L; });
     return L.loading;
   }
+  window.addEventListener('ck-ist-live', function () { L.at = 0; });   // Firebase: next look reads the fresh list
   function contactsOf(store) {
     var out = [], seen = {}, k;
     if (L.contacts) for (k in L.contacts) if (norm(k) === norm(store)) L.contacts[k].forEach(function (c) { var d = String(c.phone).replace(/\D/g, '').slice(-10); if (!seen[d]) { seen[d] = 1; out.push(c); } });

@@ -292,6 +292,7 @@
   function typing() { var a = document.activeElement; return !!(a && a.tagName === 'INPUT' && $('vTrips') && $('vTrips').contains(a)); }
   setInterval(function () { if (document.hidden || typing() || BUSY) return; if (Date.now() - T.at > (VIEW ? 30000 : 120000)) load(); else if (VIEW) draw(); }, 15000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) load(); });
+  window.addEventListener('ck-ist-live', function () { if (!typing() && !BUSY) load(); });   // Firebase: live update
   function badge() {                                   // red count on the Porter tab: urgent now, or the evening run once it is due
     var b = document.querySelector('#seg [data-v=vTrips]'); if (!b) return;
     var gs = groups(), u = gs.filter(function (g) { return g.urgent; }).length, ev = gs.filter(function (g) { return !g.urgent && !g.booked; }).length;

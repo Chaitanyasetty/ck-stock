@@ -374,6 +374,7 @@
     });
   }
   setInterval(function () { if (!document.hidden && !typingBox() && Date.now() - S.at > (VIEW ? 30000 : 60000)) load(true); }, 15000);
+  window.addEventListener('ck-ist-live', function () { if (!typingBox()) load(true); });   // Firebase: another phone saved → redraw now
 
   // ---------- data (write): instant on the phone, sent in order in the background
   function saveQ() { ls(Q_KEY, Q.length ? JSON.stringify(Q) : null); ls(TMP_KEY, JSON.stringify(TMP)); }
@@ -991,7 +992,7 @@
 })();
 
 /* PORTER TAB LOADER · 15 Dec 2026 · loads trips.js (Porter tab + Health/Transfers switch). Delete these 2 lines to undo. */
-(function () { if (document.getElementById('tripsJs')) return; var s = document.createElement('script'); s.id = 'tripsJs'; s.src = 'trips.js?v=9'; document.body.appendChild(s); })();
+(function () { if (document.getElementById('tripsJs')) return; var s = document.createElement('script'); s.id = 'tripsJs'; s.src = 'trips.js?v=10'; document.body.appendChild(s); })();
 
 /* OFFLINE NOTE · 15 Dec 2026 · when the phone has no internet, "Other stores" says so instead of staying blank.
  * Touches nothing else; with signal on it does nothing. Delete this block to undo. */
@@ -1026,10 +1027,10 @@
 })();
 
 /* IST PHOTOS LOADER · 16 Dec 2026 · loads photos.js (tag + whole-piece photos, Ask photo, Find, Evening report). Delete these 2 lines to undo. */
-(function () { if (document.getElementById('photosJs')) return; var s = document.createElement('script'); s.id = 'photosJs'; s.src = 'photos.js?v=1'; document.body.appendChild(s); })();
+(function () { if (document.getElementById('photosJs')) return; var s = document.createElement('script'); s.id = 'photosJs'; s.src = 'photos.js?v=2'; document.body.appendChild(s); })();
 
 /* REOPEN LOADER · 17 Dec 2026 · loads reopen.js (Reopen a Done IST). Delete these 2 lines to undo. */
-(function () { if (document.getElementById('reopenJs')) return; var s = document.createElement('script'); s.id = 'reopenJs'; s.src = 'reopen.js?v=1'; document.body.appendChild(s); })();
+(function () { if (document.getElementById('reopenJs')) return; var s = document.createElement('script'); s.id = 'reopenJs'; s.src = 'reopen.js?v=2'; document.body.appendChild(s); })();
 
 /* EOSS DISCOUNT LOADER · 18 Dec 2026 · loads disc.js (discount line on every scan + EOSS sticker list). Delete these 2 lines to undo. */
 (function () { if (document.getElementById('discJs')) return; var s = document.createElement('script'); s.id = 'discJs'; s.src = 'disc.js?v=2'; document.body.appendChild(s); })();
