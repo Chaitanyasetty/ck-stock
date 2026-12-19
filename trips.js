@@ -9,6 +9,8 @@
  *         One green "Booked · save trip"; fare optional; tracking link hidden until tapped; no Urgent/Evening toggle.
  *       · Big buttons: Move to evening run / Customer waiting, No trip needed (tap twice). Evening cards always open,
  *         countdown to the cut-off.
+ * v2.5.1: buttons no longer cropped (the app's own button style is overridden); pull down refreshes only the
+ *         current tab's lists instead of the phone reloading the whole app.
  * v2.4: Delete trip = ONE tap with 5-second Undo; a saved change stays on screen until the sheet list shows it.
  * v2.3: speed + no flicker. Opens instantly from the last list kept on the phone, then updates in the background.
  *       Taps (No trip needed, Save trip, Delete, fare, make urgent) show at once; the sheet is written in parallel behind.
@@ -232,8 +234,11 @@
     '#vTrips .card{transition:box-shadow .3s}#vTrips .card.bk{box-shadow:inset 0 0 0 1.5px var(--ok),0 10px 30px rgba(22,21,20,.07)}#vTrips .card.hot{box-shadow:inset 0 0 0 2px var(--ink),0 10px 30px rgba(22,21,20,.12)}' +
     '#vTrips .tag.ev{background:rgba(22,21,20,.06);color:var(--ink)}#vTrips .sh span.red{color:var(--bad);font-weight:600}' +
     '#vTrips .acts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}' +
-    '#vTrips .pill{min-height:46px;border:0;border-radius:15px;background:rgba(22,21,20,.05);color:var(--ink);font:inherit;font-size:13px;font-weight:600;padding:8px 10px;cursor:pointer;touch-action:manipulation;line-height:1.25;text-align:center}' +
-    '#vTrips .pill.red{background:var(--bad-bg);color:var(--bad)}#vTrips .pill.warn{background:var(--bad);color:#fff}#vTrips .pill:active{transform:scale(.97)}' +
+    '#vTrips .acts .pill{display:block;box-sizing:border-box!important;width:100%!important;min-width:0;height:50px!important;margin:0!important;padding:0 12px!important;border:0!important;outline:0;border-radius:999px!important;background:rgba(22,21,20,.06)!important;color:var(--ink)!important;box-shadow:none!important;font:inherit;font-size:14px!important;font-weight:600!important;letter-spacing:0!important;text-transform:none!important;line-height:50px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;cursor:pointer;touch-action:manipulation}' +
+    '#vTrips .acts .pill.red{background:var(--bad-bg)!important;color:var(--bad)!important}#vTrips .acts .pill.warn{background:var(--bad)!important;color:#fff!important}#vTrips .acts .pill:active{transform:scale(.97)}' +
+    '#vTrips .cta{box-sizing:border-box;margin:0;letter-spacing:0;text-transform:none}' +
+    'html,body{overscroll-behavior-y:none}' +
+    '#ptr{position:fixed;left:50%;top:calc(8px + env(safe-area-inset-top));z-index:40;transform:translate(-50%,-80px);padding:9px 16px;border-radius:999px;background:rgba(22,21,20,.9);color:#fff;font-size:13px;font-weight:600;pointer-events:none;white-space:nowrap;transition:transform .2s,opacity .2s;opacity:0}' +
     '#pPlan .chip{min-height:46px}#pPlan .chip.on.u{background:var(--bad);color:#fff}#pPlan .chip.on.e{background:var(--ink);color:#fff}' +
     '#pPlan .meta{margin-top:6px}#pPlan.need .q,#pPlan.need .meta{color:var(--bad);font-weight:600}' +
     '#vTrips .row{display:flex;justify-content:space-between;align-items:center;gap:10px}' +
@@ -413,8 +418,8 @@
     if (bk) return h + bookBox(g) + '</div>';
     var nt = armed('nt' + k);
     h += '<div class="btns"><button class="cta" data-a="book" data-k="' + esc(k) + '">🛵 Book in Porter</button></div>' +
-      '<div class="acts"><button class="pill' + (isUrg ? '' : ' red') + '" data-a="plan" data-v="' + (isUrg ? 'evening' : 'urgent') + '" data-k="' + esc(k) + '">' + (isUrg ? '🌙 Move to evening run' : '🔴 Customer waiting · urgent') + '</button>' +
-      '<button class="pill' + (nt ? ' warn' : '') + '" data-a="notrip" data-k="' + esc(k) + '">' + (nt ? 'Tap again · remove' : 'No trip needed') + '</button></div>';
+      '<div class="acts"><button class="pill' + (isUrg ? '' : ' red') + '" data-a="plan" data-v="' + (isUrg ? 'evening' : 'urgent') + '" data-k="' + esc(k) + '">' + (isUrg ? '🌙 Evening run' : '🔴 Make urgent') + '</button>' +
+      '<button class="pill' + (nt ? ' warn' : '') + '" data-a="notrip" data-k="' + esc(k) + '">' + (nt ? 'Tap again' : 'No trip needed') + '</button></div>';
     return h + '</div>';
   }
   function saveLabel(k) { return SAVING[k] ? 'Saving…' : '✓ Booked · save trip' + (rs(F['fa' + k]) ? ' · ' + inr(rs(F['fa' + k])) : ''); }
@@ -787,5 +792,38 @@
     var store = t ? t.store : meta ? String(meta.textContent || '').split(' · ')[0].replace(/ asked us$/, '').trim() : '';
     goPorter(store);
   }, true);
+
+  // ---------- pull down = refresh THIS tab's lists only (the phone's own pull-to-refresh reloaded the whole app)
+  (function () {
+    var y0 = -1, dy = 0, el = null, TH = 110;
+    function tab() { var ids = ['vTrips', 'vIst', 'vHealth', 'vTransfers', 'vStyle']; for (var i = 0; i < ids.length; i++) { var x = $(ids[i]); if (x && !x.classList.contains('hide')) return ids[i]; } return ''; }
+    function name(t) { return { vTrips: 'Porter', vIst: 'IST', vHealth: 'Health', vTransfers: 'Transfers', vStyle: 'Search' }[t] || 'this tab'; }
+    function pill() { if (!el) { el = document.createElement('div'); el.id = 'ptr'; document.body.appendChild(el); } return el; }
+    function show(text, off) { var p = pill(); p.textContent = text; p.style.opacity = '1'; p.style.transform = 'translate(-50%,' + (off || 0) + 'px)'; }
+    function hide(ms) { setTimeout(function () { if (el) { el.style.opacity = '0'; el.style.transform = 'translate(-50%,-80px)'; } }, ms || 0); }
+    document.addEventListener('touchstart', function (e) {
+      y0 = -1; dy = 0;
+      if (e.touches.length !== 1 || (window.scrollY || document.documentElement.scrollTop) > 0) return;
+      var t = e.target; if (t && t.closest && t.closest('input,textarea,select,video,canvas,#ptr')) return;
+      if (document.body.classList.contains('typing')) return;
+      y0 = e.touches[0].clientY;
+    }, { passive: true });
+    document.addEventListener('touchmove', function (e) {
+      if (y0 < 0) return;
+      dy = e.touches[0].clientY - y0;
+      if (dy < 20) { if (el && el.style.opacity === '1') hide(); return; }
+      show(dy > TH ? '↻ Release to refresh ' + name(tab()) : '↓ Pull to refresh ' + name(tab()), Math.min(dy / 3, 30));
+    }, { passive: true });
+    document.addEventListener('touchend', function () {
+      if (y0 < 0) return; y0 = -1;
+      if (dy <= TH) { hide(); return; }
+      var t = tab();
+      show('Refreshing ' + name(t) + '…', 10);
+      if (t === 'vTrips') load();
+      else if (t === 'vIst') { try { window.dispatchEvent(new Event('ck-ist-live')); } catch (e) {} }
+      else { try { window.dispatchEvent(new Event('ck-ist-live')); } catch (e) {} }
+      setTimeout(function () { show('✓ ' + name(t) + ' up to date', 10); hide(900); }, 900);
+    }, { passive: true });
+  })();
   window.__trips = { load: load, groups: groups, trips: trips, tokens: tokens };   // for testing
 })();

@@ -992,7 +992,7 @@
 })();
 
 /* PORTER TAB LOADER · 15 Dec 2026 · loads trips.js (Porter tab + Health/Transfers switch). Delete these 2 lines to undo. */
-(function () { if (document.getElementById('tripsJs')) return; var s = document.createElement('script'); s.id = 'tripsJs'; s.src = 'trips.js?v=11'; document.body.appendChild(s); })();
+(function () { if (document.getElementById('tripsJs')) return; var s = document.createElement('script'); s.id = 'tripsJs'; s.src = 'trips.js?v=12'; document.body.appendChild(s); })();
 
 /* OFFLINE NOTE · 15 Dec 2026 · when the phone has no internet, "Other stores" says so instead of staying blank.
  * Touches nothing else; with signal on it does nothing. Delete this block to undo. */
