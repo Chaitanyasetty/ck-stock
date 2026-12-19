@@ -29,6 +29,7 @@
 /*
  * CK Stock Check · LIVE SCAN page (hosted outside Apps Script so the camera can read barcodes live)
  * v1.6 · 19 Dec 2026 · FIREBASE ON for every phone by default (one phone off: ?fb=0)
+ * v1.7 · 19 Dec 2026 · STORE PHOTOS: IST photos + Porter bills to the store account (PHOTO_URL)
  * v1.5 · 19 Dec 2026 · FIREBASE (fb.js) for IST + Porter, ON per phone with ?fb=1 (off: ?fb=0)
  * v1.4 · 13 Dec 2026 · IST tab (ist.js + Ist.gs): every piece going to / coming from another store, one scan
  * v1.3 · 22 Nov 2026 · SEARCH_FIX: the last 6–12 digits of a barcode now find the item too
@@ -71,7 +72,34 @@ var API = 'https://script.google.com/macros/s/AKfycbxnplLqOkkOMAgtFl-e8nDNPk-ci0
     if (FB_API) return Promise.resolve(FB_API);
     return Promise.race([FB_WAIT, new Promise(function (_, no) { setTimeout(function () { no(new Error('Firebase did not load — check the connection')); }, 20000); })]);
   }
+  // ---------- STORE PHOTOS · 19 Dec 2026 · IST photos + Porter bills go to the STORE account's Drive
+  // (a separate Apps Script made on the store login). Empty PHOTO_URL = old way (Chaitanya's Drive).
+  var PHOTO_URL = '';
+  var PHOTO_FNS = { istPhoto: 1, istPhotoGet: 1, porterBill: 1, porterBillGet: 1 }, KEY_LS = 'ck_fb_key';
+  function storeKey(pin) {
+    var k = ls(KEY_LS); if (k) return Promise.resolve(k);
+    return call1('fbKey', [pin]).then(function (j) {
+      var r = j.result || {}; if (r.ok && r.key) { ls(KEY_LS, r.key); return r.key; }
+      throw new Error(r.message || r.error || 'No store key');
+    });
+  }
+  function photoCall(fn, args) {
+    args = args || [];
+    return storeKey(args[0]).then(function (k) {
+      var ctl = window.AbortController ? new AbortController() : null, t = ctl ? setTimeout(function () { ctl.abort(); }, 60000) : 0;
+      return fetch(PHOTO_URL, { method: 'POST', body: JSON.stringify({ fn: fn, args: [k].concat(args.slice(1)) }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, redirect: 'follow', signal: ctl ? ctl.signal : undefined })
+        .then(function (r) { clearTimeout(t); if (!r.ok) throw new Error('Photo server ' + r.status); return r.json(); },
+              function (e) { clearTimeout(t); throw (e && e.name === 'AbortError') ? new Error('No answer in 60 s — check the connection') : e; });
+    }).then(function (j) {
+      if (!j || !j.ok) throw new Error((j && j.error) || 'No answer');
+      var r = j.result || {};
+      if (r.ok === false && /key not accepted/i.test(r.message || '')) ls(KEY_LS, null);
+      if (r.ok === false && /Get$/.test(fn) && /Not found here/.test(r.error || '')) return call1(fn, args);   // an older photo: still in the old Drive
+      return j;
+    });
+  }
   function call(fn, args) {
+    if (PHOTO_URL && PHOTO_FNS[fn]) return photoCall(fn, args);
     if (FB_ON && FB_FNS[fn]) return fb().then(function (a) { return a.run(fn, args); });
     if (FB_ON && (fn === 'istContact' || fn === 'istPhone')) return call1(fn, args).then(function (j) { if (FB_API) FB_API.dirty(); return j; });
     if (fn !== 'istList') { SHARE.g++; SHARE.at = 0; return call1(fn, args); }
