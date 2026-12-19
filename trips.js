@@ -1,8 +1,15 @@
 /*
  * CK Stock Check · PORTER tab + Health/Transfers merged · trips.js · v2.4 · 17 Dec 2026
- * v2.4: tap anywhere on a store's card (evening run / urgent) opens Porter, same as Book.
- *       Delete trip = ONE tap: gone at once, 5-second Undo, then written to the sheet. A saved change stays on screen
- *       until the sheet list shows it (a slow refresh can no longer bring a deleted trip back).
+ * v2.5 · 19 Dec 2026: easier tapping, booking and planning.
+ *       · ONE way into the Porter app: the black "Book in Porter" button (tapping the card no longer opens Porter).
+ *         IST tab "Book Porter" and the "Porter" button after Ask now bring you to that store's card here.
+ *       · Ask (IST): new step "3 · Porter" — Customer waiting (urgent) or Evening run. Must pick one; saved on the IST
+ *         as "Porter plan …", so the store lands in the right list (no more "everything urgent for 90 min").
+ *       · After Book: card stays in "Booked? Save it" mode for 3 h, even if the app reloads while you are in Porter.
+ *         One green "Booked · save trip"; fare optional; tracking link hidden until tapped; no Urgent/Evening toggle.
+ *       · Big buttons: Move to evening run / Customer waiting, No trip needed (tap twice). Evening cards always open,
+ *         countdown to the cut-off.
+ * v2.4: Delete trip = ONE tap with 5-second Undo; a saved change stays on screen until the sheet list shows it.
  * v2.3: speed + no flicker. Opens instantly from the last list kept on the phone, then updates in the background.
  *       Taps (No trip needed, Save trip, Delete, fare, make urgent) show at once; the sheet is written in parallel behind.
  *       A background refresh can no longer bring back something you just cleared. Screen redraws only when it changed.
@@ -20,7 +27,7 @@
  *  A piece scanned OUT stays here until a trip is booked after the scan, even if its IST already closed.
  *  TRIP = booking + fare + bill copy. DONE TODAY lists every trip; each needs its Porter bill (photo / screenshot / PDF).
  *  CLAIM: one PDF — summary page + every bill copy — shared to the manager on WhatsApp.
- *  Book opens the Porter APP (Android app link · iPhone one-time Shortcut "Porter", App Store page until then).
+ *  Book in Porter opens the Porter APP (Android app link · iPhone one-time Shortcut "Porter", App Store page until then).
  *  Bottom bar: Search · Health (Health | Transfers switch) · IST · Porter.
  *
  * Note tokens on an IST (one per " · " part of the Note):
@@ -36,7 +43,9 @@
   var URGENT_MIN = 90;                                 // a fresh "we asked" for a customer counts as urgent for this long
   var PDFLIB = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js';
   var T = { t: [], contacts: null, phones: {}, set: {}, at: 0, loading: false, err: '' };
-  var VIEW = false, BOOK = {}, F = {}, SAVING = {}, OPEN = {}, TRIP = '', BUSY = '', CLAIM = null, PEND = null;
+  var VIEW = false, F = {}, SAVING = {}, TRIP = '', BUSY = '', CLAIM = null, PEND = null, FOCUS = '', FOCUS_DONE = false;
+  var BK_KEY = 'ck_porter_booking_v1', PL_KEY = 'ck_porter_plans_v1', PK_KEY = 'ck_porter_pick_v1', LASTASK = '';
+  var BOOK = readJ(BK_KEY, {}), PLANS = readJ(PL_KEY, []), PICK = readJ(PK_KEY, null);
   var PW = {}, PS = {}, DEL = {}, WS = 0, LAST = '', CACHE_KEY = 'ck_trips_cache_v1';      // PW: notes still being written, per IST id
   (function () { try { var c = JSON.parse(ls(CACHE_KEY) || 'null'); if (c && c.t && Date.now() - c.at < 3 * 864e5) { T.t = c.t; T.contacts = c.contacts || null; T.phones = c.phones || {}; T.set = c.set || {}; T.at = 1; } } catch (e) {} })();
 
@@ -44,6 +53,7 @@
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function ls(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
   function lsw(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+  function readJ(k, d) { try { var v = JSON.parse(ls(k) || 'null'); return v == null ? d : v; } catch (e) { return d; } }
   function pin() { try { if (window.__ckPin && window.__ckPin()) return window.__ckPin(); } catch (e) {} return ls('ck_stock_pin'); }
   function me() { return ls('ck_ist_me'); }
   function call(fn, args) {
@@ -66,6 +76,32 @@
   function isWe(t) { return t.type !== 'They requested'; }
   function themOf(t) { var a = String(t.them || '').split(' · ').filter(Boolean); return a[a.length - 1] || ''; }
   function waiting(t) { return live(t).filter(function (p) { return p.dir === 'IN' && p.state === 'WAITING'; }); }
+  function dur(ms) { var m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min'; }
+  function armed(key) { return Date.now() - (F[key] || 0) < 6000; }
+
+  // ---------- "Book in Porter" state, kept on the phone (survives the app reloading while you are in Porter)
+  function bookOn(k) { return !!BOOK[k] && Date.now() - BOOK[k] < 3 * 3600e3; }
+  function setBook(k, on) { if (on) BOOK[k] = Date.now(); else delete BOOK[k]; lsw(BK_KEY, JSON.stringify(BOOK)); }
+
+  // ---------- urgent / evening chosen at Ask (IST), written on the IST once the sheet has it
+  function savePlans() { lsw(PL_KEY, PLANS.length ? JSON.stringify(PLANS) : null); }
+  function planFor(t) {
+    for (var i = PLANS.length - 1; i >= 0; i--) { var pl = PLANS[i]; if (norm(pl.store) === norm(t.store) && (t.openedMs || 0) >= pl.at - 120000) return pl.p; }
+    return '';
+  }
+  function applyPlans() {
+    var now = Date.now(), n0 = PLANS.length;
+    PLANS = PLANS.filter(function (pl) { return now - pl.at < 3600e3; });
+    PLANS = PLANS.filter(function (pl) {
+      var c = T.t.filter(function (t) { return t.status === 'OPEN' && isWe(t) && !/^tmp/.test(t.id) && norm(t.store) === norm(pl.store) && (t.openedMs || 0) >= pl.at - 120000 && !tokens(t).plan.length; });
+      if (!c.length) return true;
+      c.sort(function (a, b) { return (b.openedMs || 0) - (a.openedMs || 0); });
+      noteAll([c[0].id], 'Porter plan ' + pl.p + ' ' + Date.now());
+      return false;
+    });
+    if (PLANS.length !== n0) savePlans();
+  }
+
 
   // ---------- the note on an IST, read as tokens
   function tokens(t) {
@@ -92,6 +128,7 @@
   function urgent(t) {
     var pl = tokens(t).plan.slice().sort(function (x, y) { return y.at - x.at; })[0];
     if (pl) return pl.p === 'urgent';
+    var pp = planFor(t); if (pp) return pp === 'urgent';           // picked at Ask, still being written
     return t.status === 'OPEN' && isWe(t) && waiting(t).length > 0 && Date.now() - (t.openedMs || 0) < URGENT_MIN * 60000;
   }
   // what still has to travel on this IST (a piece scanned OUT needs a trip booked after its scan, even if the IST closed)
@@ -192,7 +229,13 @@
     '#vTrips .cta.alt{background:rgba(255,255,255,.9);color:var(--ink);box-shadow:inset 0 0 0 .5px rgba(22,21,20,.14)}' +
     '#vTrips .cta.grn{background:var(--ok)}#vTrips .cta[disabled]{opacity:.45}' +
     '#vTrips .cta:active,#vTrips .sm:active{transform:scale(.97)}' +
-    '#vTrips .tapbook{cursor:pointer;-webkit-user-select:none;user-select:none;transition:transform .14s}#vTrips .tapbook:active:not(:has(button:active,a:active)){transform:scale(.985)}' +
+    '#vTrips .card{transition:box-shadow .3s}#vTrips .card.bk{box-shadow:inset 0 0 0 1.5px var(--ok),0 10px 30px rgba(22,21,20,.07)}#vTrips .card.hot{box-shadow:inset 0 0 0 2px var(--ink),0 10px 30px rgba(22,21,20,.12)}' +
+    '#vTrips .tag.ev{background:rgba(22,21,20,.06);color:var(--ink)}#vTrips .sh span.red{color:var(--bad);font-weight:600}' +
+    '#vTrips .acts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}' +
+    '#vTrips .pill{min-height:46px;border:0;border-radius:15px;background:rgba(22,21,20,.05);color:var(--ink);font:inherit;font-size:13px;font-weight:600;padding:8px 10px;cursor:pointer;touch-action:manipulation;line-height:1.25;text-align:center}' +
+    '#vTrips .pill.red{background:var(--bad-bg);color:var(--bad)}#vTrips .pill.warn{background:var(--bad);color:#fff}#vTrips .pill:active{transform:scale(.97)}' +
+    '#pPlan .chip{min-height:46px}#pPlan .chip.on.u{background:var(--bad);color:#fff}#pPlan .chip.on.e{background:var(--ink);color:#fff}' +
+    '#pPlan .meta{margin-top:6px}#pPlan.need .q,#pPlan.need .meta{color:var(--bad);font-weight:600}' +
     '#vTrips .row{display:flex;justify-content:space-between;align-items:center;gap:10px}' +
     '#vTrips .lst{padding:2px 14px}#vTrips .it{padding:12px 0;border-bottom:1px solid rgba(22,21,20,.07)}#vTrips .it:last-child{border-bottom:0}' +
     '#vTrips .it .n{font-size:14.5px;font-weight:600}#vTrips .it small{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}' +
@@ -206,7 +249,7 @@
     '#vTrips input.f{width:100%;box-sizing:border-box;height:46px;border:0;border-radius:15px;background:rgba(255,255,255,.92);box-shadow:inset 0 0 0 .5px rgba(22,21,20,.14);padding:0 14px;font:inherit;font-size:16px;margin-top:6px;color:var(--ink)}' +
     '#vTrips input.f:focus{outline:0;box-shadow:inset 0 0 0 1.5px var(--ink)}' +
     '#vTrips .lks{display:flex;flex-wrap:wrap;gap:4px 16px;justify-content:center;margin-top:8px}' +
-    '#vTrips .lk{background:none;border:0;padding:8px 0;font:inherit;font-size:13px;color:var(--muted);cursor:pointer;text-decoration:none}' +
+    '#vTrips .lk{background:none;border:0;padding:12px 2px;touch-action:manipulation;font:inherit;font-size:13px;color:var(--muted);cursor:pointer;text-decoration:none}' +
     '#vTrips .lk.ink{color:var(--ink);font-weight:600}' +
     '#vTrips .note{margin:0 0 10px;padding:11px 14px;border-radius:16px;font-size:13px;line-height:1.45;background:var(--pot-bg);color:var(--pot)}' +
     '#vTrips .note.bad{background:var(--bad-bg);color:var(--bad)}#vTrips .note.ok{background:var(--ok-bg);color:var(--ok)}' +
@@ -243,17 +286,18 @@
         Array.prototype.forEach.call(seg.querySelectorAll('button'), function (x) { x.classList.toggle('on', x === t); });
         var bar = $('istBar'); if (bar) bar.className = 'hide';
         draw(); load();
-        try { window.scrollTo(0, 0); } catch (e2) {}
+        if (!FOCUS) try { window.scrollTo(0, 0); } catch (e2) {}
       }
       setTimeout(hx, 0);
     });
     sec.addEventListener('click', onClick);
-    sec.addEventListener('input', function (e) { var f = e.target.getAttribute('data-f'); if (f) F[f] = e.target.value; });
+    sec.addEventListener('input', function (e) { var f = e.target.getAttribute('data-f'); if (f) { F[f] = e.target.value; liveSaveLabel(f); } });
     var hs = document.createElement('div'); hs.id = 'hxSeg'; hs.className = 'hide';
     hs.innerHTML = '<button type="button" data-x="vHealth">Health</button><button type="button" data-x="vTransfers">Transfers</button>';
     var vh = $('vHealth'); if (vh) vh.parentNode.insertBefore(hs, vh);
     hs.addEventListener('click', function (e) { var x = e.target.closest('[data-x]'); if (!x) return; var tb = seg.querySelector('[data-v=' + x.getAttribute('data-x') + ']'); if (tb) tb.click(); });
     ['vHealth', 'vTransfers'].forEach(function (id) { var el = $(id); if (el) try { new MutationObserver(hx).observe(el, { attributes: true, attributeFilter: ['class'] }); } catch (e) {} });
+    var vi = $('vIst'); if (vi) try { new MutationObserver(decorate).observe(vi, { childList: true, subtree: true }); } catch (e) {}
     hx(); load();
     return true;
   }
@@ -277,6 +321,7 @@
       if (!r || !r.ok) { T.err = (r && (r.message || r.error)) || 'No answer from the sheet.'; if (VIEW) draw(); return; }
       T.err = ''; T.t = keepPending(r.tickets || []); T.contacts = r.contacts || null; T.phones = r.phones || {}; T.set = r.settings || {}; T.at = Date.now();
       try { lsw(CACHE_KEY, JSON.stringify({ at: T.at, t: r.tickets || [], contacts: T.contacts, phones: T.phones, set: T.set })); } catch (e) {}
+      applyPlans();
       badge(); if (VIEW && !typing()) draw();
     }, function () { T.loading = false; T.err = navigator.onLine === false ? '📵 No internet. Showing the last list; changes need signal.' : 'Could not reach the sheet. Tap ↻ to try again.'; if (VIEW) draw(); });
   }
@@ -290,8 +335,8 @@
     return list;
   }
   function typing() { var a = document.activeElement; return !!(a && a.tagName === 'INPUT' && $('vTrips') && $('vTrips').contains(a)); }
-  setInterval(function () { if (document.hidden || typing() || BUSY) return; if (Date.now() - T.at > (VIEW ? 30000 : 120000)) load(); else if (VIEW) draw(); }, 15000);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) load(); });
+  setInterval(function () { if (document.hidden || typing() || BUSY) return; if (Date.now() - T.at > (VIEW || PLANS.length ? 30000 : 120000)) load(); else if (VIEW) draw(); }, 15000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(); if (VIEW) draw(); } });
   window.addEventListener('ck-ist-live', function () { if (!typing() && !BUSY) load(); });   // Firebase: live update
   function badge() {                                   // red count on the Porter tab: urgent now, or the evening run once it is due
     var b = document.querySelector('#seg [data-v=vTrips]'); if (!b) return;
@@ -304,6 +349,7 @@
   function draw() {
     var el = $('vTrips'); if (!el) return;
     var gs = groups(), urg = gs.filter(function (g) { return g.urgent; }), eve = gs.filter(function (g) { return !g.urgent && !g.booked; }), way = gs.filter(function (g) { return g.booked; });
+    if (T.at > 1) Object.keys(BOOK).forEach(function (k) { if (!gs.some(function (g) { return g.k === k && !g.booked; })) setBook(k, false); });   // tidy old "booking" marks
     var tr = trips(), spent = tr.reduce(function (s, x) { return s + (x.fare || 0); }, 0), now = Date.now();
     var h = '<div class="hd"><b>Porter</b><span>' + esc(dayName(now)) + ' · ' + hm(now) + '<button type="button" class="rf' + (T.loading ? ' spin' : '') + '" data-a="refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button></span></div>';
     if (T.err) h += '<div class="note bad">' + esc(T.err) + '</div>';
@@ -317,10 +363,11 @@
       h += '<div class="sh"><b class="red">Urgent · customer waiting</b><span>book within 10 min</span></div>';
       urg.forEach(function (g) { h += card(g, true); });
     }
-    h += '<div class="sh"><b>Evening run · book by ' + ampm(CUT) + '</b><span>' + (eve.length ? eve.length + ' store' + (eve.length > 1 ? 's' : '') + ' · ' + pcs(eve) + (pcs(eve) === 1 ? ' pc' : ' pcs') : '') + '</span></div>';
+    h += '<div class="sh"><b>Evening run · book by ' + ampm(CUT) + '</b><span class="' + (eve.length && late ? 'red' : '') + '">' +
+      (eve.length ? eve.length + ' store' + (eve.length > 1 ? 's' : '') + ' · ' + (late ? 'late' : dur(clock(CUT) - now) + ' left') : '') + '</span></div>';
     if (eve.length && late) h += '<div class="note bad">Past ' + ampm(CUT) + ': book the evening run now, one trip per store.</div>';
     else if (eve.length && due) h += '<div class="note">Evening run time: book one Porter per store before ' + ampm(CUT) + '.</div>';
-    if (eve.length) h += eve.map(function (g) { return BOOK[g.k] || OPEN[g.k] ? card(g, false) : rowCard(g); }).join('');
+    if (eve.length) h += eve.map(function (g) { return card(g, false); }).join('');
     else h += '<div class="gl empty">' + (T.at ? 'Nothing waiting for the evening run ✓' : 'Loading…') + '</div>';
     if (way.length) {
       h += '<div class="sh"><b>On the way</b><span>booked · waiting to arrive</span></div>';
@@ -331,32 +378,31 @@
       }).join('') + '</div>';
     }
     h += doneToday(tr);
-    h += '<div class="foot">Only our requests are here. When another store asks us, they book and pay. Urgent: book within 10 min. Evening run: one Porter per store. No bill copy, no claim.</div>';
+    h += '<div class="foot">Only our requests are here; when another store asks us, they book and pay. Only <b>Book in Porter</b> opens the Porter app. Urgent: book within 10 min. Evening run: one Porter per store. No bill copy, no claim.</div>';
     if (IOS && ls(SC_KEY) === '1') h += '<div class="lks"><button class="lk" data-a="screset">Porter not opening? Reset the shortcut</button></div>';
     if (h !== LAST || !el.innerHTML) { LAST = h; el.innerHTML = h; }
+    focusCard(el);
     badge();
+  }
+  function focusCard(el) {                             // came here from IST: scroll to that store once
+    if (!FOCUS || !VIEW) return;
+    if (FOCUS_DONE) return;
+    var c = null; Array.prototype.forEach.call(el.querySelectorAll('[data-card]'), function (x) { if (x.getAttribute('data-card') === FOCUS) c = x; });
+    if (!c) return;
+    FOCUS_DONE = true;
+    try { c.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { c.scrollIntoView(); }
+    setTimeout(function () { FOCUS = ''; FOCUS_DONE = false; draw(); }, 2200);
   }
   function pcs(list) { return list.reduce(function (s, g) { return s + g.drops + g.picks; }, 0); }
   function delBtn(key) { return '<button class="lk" data-a="deltrip" data-v="' + esc(key) + '">Delete trip</button>'; }
-  function rowCard(g) {
-    return '<div class="gl card tapbook" style="padding:12px 14px" data-a="book" data-k="' + esc(g.k) + '"><div class="row"><div style="min-width:0"><span style="font-size:15px;font-weight:600">' + esc(g.store) + '</span>' +
-      '<small style="display:block;font-size:12px;color:var(--muted);margin-top:2px">' + summary(g) + ' ›</small></div>' +
-      '<button class="sm" data-a="book" data-k="' + esc(g.k) + '">Book</button></div></div>';
-  }
-  function summary(g) {
-    var a = []; if (g.drops) a.push('↑ ' + g.drops + ' drop' + (g.drops > 1 ? 's' : '')); if (g.picks) a.push('↓ ' + g.picks + ' pick-up' + (g.picks > 1 ? 's' : ''));
-    var th = Object.keys(g.them); if (th.length) a.push(esc(th.join(', ')));
-    return a.join(' · ') || 'to move';
-  }
   function card(g, isUrg) {
-    var mins = isUrg ? Math.max(0, Math.round((Date.now() - g.since) / 60000)) : 0;
-    var h = '<div class="gl card' + (BOOK[g.k] ? '' : ' tapbook" data-a="book" data-k="' + esc(g.k)) + '"><div class="top"><b>' + esc(g.store) + '</b>' +
-      (isUrg ? '<span class="tag red">Waiting ' + (mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min') + '</span>' : '<span class="tag">Evening run</span>') + '</div>';
-    var drop = [], pick = [], who = {};
+    var k = g.k, bk = bookOn(k), mins = isUrg ? Math.max(0, Math.round((Date.now() - g.since) / 60000)) : 0;
+    var h = '<div class="gl card' + (bk ? ' bk' : '') + (FOCUS === k ? ' hot' : '') + '" data-card="' + esc(k) + '"><div class="top"><b>' + esc(g.store) + '</b>' +
+      (bk ? '<span class="tag ok">Booking…</span>' : isUrg ? '<span class="tag red">Waiting ' + dur(mins * 60000) + '</span>' : '<span class="tag ev">🌙 Evening run</span>') + '</div>';
+    var drop = [], pick = [];
     g.ts.forEach(function (x) {
       x.mv.drop.forEach(function (d) { if (d.state !== 'booked') drop.push(d); });
       x.mv.pick.forEach(function (p) { pick.push([p, x.t]); });
-      if (x.t.openedBy) who[first(x.t.openedBy)] = 1;
     });
     if (drop.length) h += '<div class="k">Drop at ' + esc(g.store) + '</div>' + drop.map(function (d) { return '<div class="ln"><i>↑</i><div>' + esc(d.txt) + ' <span class="w">· ' + (d.state === 'ready' ? 'scanned out, waiting for Porter' : 'scan in IST before handing over') + '</span></div></div>'; }).join('');
     if (pick.length) h += '<div class="k">Pick up for us</div>' + pick.map(function (x) { return '<div class="ln"><i>↓</i><div>' + esc(x[0].txt) + ' <span>· for ' + esc(first(x[1].openedBy) || 'us') + '’s customer</span></div></div>'; }).join('');
@@ -364,19 +410,28 @@
     h += '<div class="who">' + (th.length ? 'Ask for ' + esc(th.join(', ')) + ' · ' : '') + g.ts.length + ' IST · ' + esc(g.ts.map(function (x) { return x.t.id; }).join(', ')) + '</div>';
     var cs = contactsOf(g.store);
     if (cs.length) h += '<div class="chips">' + cs.slice(0, 4).map(function (c) { return '<a class="chip" href="' + esc(tel(c.phone)) + '">📞 ' + esc(c.name || 'Store') + '</a>'; }).join('') + '</div>';
-    if (BOOK[g.k]) h += bookBox(g, isUrg);
-    else h += '<div class="btns"><button class="cta" data-a="book" data-k="' + esc(g.k) + '">' + (isUrg ? 'Book now' : '🛵 Book Porter') + '</button></div>' +
-      '<div class="lks"><button class="lk" data-a="plan" data-v="' + (isUrg ? 'evening' : 'urgent') + '" data-k="' + esc(g.k) + '">' + (isUrg ? 'Not urgent · move to evening run' : 'Customer waiting · make urgent') + '</button>' +
-      '<button class="lk" data-a="notrip" data-k="' + esc(g.k) + '">No trip needed</button>' + (!isUrg ? '<button class="lk" data-a="close" data-k="' + esc(g.k) + '">Close</button>' : '') + '</div>';
+    if (bk) return h + bookBox(g) + '</div>';
+    var nt = armed('nt' + k);
+    h += '<div class="btns"><button class="cta" data-a="book" data-k="' + esc(k) + '">🛵 Book in Porter</button></div>' +
+      '<div class="acts"><button class="pill' + (isUrg ? '' : ' red') + '" data-a="plan" data-v="' + (isUrg ? 'evening' : 'urgent') + '" data-k="' + esc(k) + '">' + (isUrg ? '🌙 Move to evening run' : '🔴 Customer waiting · urgent') + '</button>' +
+      '<button class="pill' + (nt ? ' warn' : '') + '" data-a="notrip" data-k="' + esc(k) + '">' + (nt ? 'Tap again · remove' : 'No trip needed') + '</button></div>';
     return h + '</div>';
   }
-  function bookBox(g, isUrg) {
-    var k = g.k, ty = F['ty' + k] || (isUrg ? 'U' : 'E');
-    return '<div class="tog"><button type="button" data-a="ty" data-v="U" data-k="' + esc(k) + '" class="' + (ty === 'U' ? 'on' : '') + '">Urgent</button><button type="button" data-a="ty" data-v="E" data-k="' + esc(k) + '" class="' + (ty === 'E' ? 'on' : '') + '">Evening run</button></div>' +
-      '<label class="l" for="fa' + esc(k) + '">Fare (from Porter) · can add later</label><input class="f" id="fa' + esc(k) + '" data-f="fa' + esc(k) + '" inputmode="numeric" placeholder="₹" value="' + esc(F['fa' + k] || '') + '">' +
-      '<label class="l" for="lk' + esc(k) + '">Tracking link · optional</label><input class="f" id="lk' + esc(k) + '" data-f="lk' + esc(k) + '" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="Paste Porter tracking link" value="' + esc(F['lk' + k] || '') + '">' +
-      '<div class="btns"><button class="cta" data-a="save" data-k="' + esc(k) + '">' + (SAVING[k] ? 'Saving…' : 'Save trip' + (rs(F['fa' + k]) ? ' · ' + inr(rs(F['fa' + k])) : '')) + '</button></div>' +
-      '<div class="lks"><button class="lk ink" data-a="reopen" data-k="' + esc(k) + '">Open Porter again</button><button class="lk" data-a="unbook" data-k="' + esc(k) + '">Not booked</button></div>';
+  function saveLabel(k) { return SAVING[k] ? 'Saving…' : '✓ Booked · save trip' + (rs(F['fa' + k]) ? ' · ' + inr(rs(F['fa' + k])) : ''); }
+  function liveSaveLabel(f) {                          // update the green button while typing the fare, without redrawing the box
+    if (f.indexOf('fa') !== 0) return;
+    var k = f.slice(2), b = null;
+    Array.prototype.forEach.call(document.querySelectorAll('#vTrips [data-a=save]'), function (x) { if (x.getAttribute('data-k') === k) b = x; });
+    if (b) b.textContent = saveLabel(k);
+  }
+  function bookBox(g) {
+    var k = g.k, showLk = F['slk' + k] || F['lk' + k];
+    return '<div class="note ok" style="margin:12px 0 0">Porter opened · trip note copied, paste it there. Booked? Save it here.</div>' +
+      '<div class="btns"><button class="cta grn" data-a="save" data-k="' + esc(k) + '">' + saveLabel(k) + '</button></div>' +
+      '<label class="l" for="fa' + esc(k) + '">Fare · optional, add later with the bill</label><input class="f" id="fa' + esc(k) + '" data-f="fa' + esc(k) + '" inputmode="numeric" placeholder="₹" value="' + esc(F['fa' + k] || '') + '">' +
+      (showLk ? '<label class="l" for="lk' + esc(k) + '">Tracking link · optional</label><input class="f" id="lk' + esc(k) + '" data-f="lk' + esc(k) + '" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="Paste Porter tracking link" value="' + esc(F['lk' + k] || '') + '">'
+        : '<div class="lks"><button class="lk" data-a="slk" data-k="' + esc(k) + '">+ Tracking link</button></div>') +
+      '<div class="acts"><button class="pill" data-a="reopen" data-k="' + esc(k) + '">Open Porter again</button><button class="pill" data-a="unbook" data-k="' + esc(k) + '">Not booked</button></div>';
   }
   function doneToday(tr) {
     var h = '<div class="sh"><b>Done today · for claim</b><span>' + (tr.length ? tr.length + ' trip' + (tr.length > 1 ? 's' : '') : '') + '</span></div>';
@@ -439,16 +494,17 @@
       case 'sc': SCOPEN = true; return draw();
       case 'scx': SCOPEN = false; return draw();
       case 'sctest': try { window.location.href = 'shortcuts://run-shortcut?name=Porter'; } catch (e2) {} return;
-      case 'scok': lsw(SC_KEY, '1'); SCOPEN = false; toast('✓ Book now opens the Porter app directly'); return draw();
+      case 'scok': lsw(SC_KEY, '1'); SCOPEN = false; toast('✓ Book in Porter now opens the Porter app directly'); return draw();
       case 'screset': lsw(SC_KEY, null); return draw();
-      case 'open': OPEN[k] = true; return draw();
-      case 'close': OPEN[k] = false; BOOK[k] = false; return draw();
-      case 'book': { var g = findG(k); if (!g) return; BOOK[k] = true; OPEN[k] = true; draw(); return porter(g); }
+      case 'book': { var g = findG(k); if (!g) return; setBook(k, true); draw(); return porter(g); }
       case 'reopen': { var g2 = findG(k); if (g2) porter(g2); return; }
-      case 'unbook': BOOK[k] = false; return draw();
-      case 'ty': F['ty' + k] = v; return draw();
+      case 'unbook': setBook(k, false); return draw();
+      case 'slk': F['slk' + k] = true; draw(); var li = $('lk' + k); if (li) li.focus(); return;
       case 'save': { var g3 = findG(k); if (g3) saveTrip(g3, false); return; }
-      case 'notrip': { var g4 = findG(k); if (g4) saveTrip(g4, true); return; }
+      case 'notrip': {
+        if (!armed('nt' + k)) { F['nt' + k] = Date.now(); draw(); setTimeout(draw, 6100); return; }
+        F['nt' + k] = 0; var g4 = findG(k); if (g4) saveTrip(g4, true); return;
+      }
       case 'plan': { var g5 = findG(k); if (g5) plan(g5, v); return; }
       case 'trip': TRIP = TRIP === v ? '' : v; return draw();
       case 'fare': return saveFare(v);
@@ -484,19 +540,19 @@
     var by = me(); if (!by) return toast('Open IST once and tap your name first');
     var fare = rs(F['fa' + k]), raw = String(F['lk' + k] || '').trim(), m = raw.match(/https?:\/\/[^\s·]+/), link = m ? m[0].slice(0, 140) : '';
     if (!none && raw && !link) return toast('That is not a link: paste the Porter tracking link, or leave it empty');
-    var ty = F['ty' + k] || (g.urgent ? 'U' : 'E');
+    var ty = g.urgent ? 'U' : 'E';                    // the list the card is in decides
     var note = 'Porter booked ' + Date.now() + ' by ' + by + (none ? ' (no trip)' : ' [' + ty + ']' + (fare ? ' ₹' + fare : '') + (link ? ' ' + link : ''));
-    SAVING[k] = true; BOOK[k] = false; OPEN[k] = false; F['fa' + k] = ''; F['lk' + k] = ''; draw();
+    SAVING[k] = true; setBook(k, false); F['fa' + k] = ''; F['lk' + k] = ''; F['slk' + k] = false; draw();
     noteAll(g.ts.map(function (x) { return x.t.id; }), note).then(function (fails) {
       SAVING[k] = false;
-      toast(fails ? '⚠ ' + fails + ' not saved: check signal and try again' : none ? '✓ Marked · no trip · ' + g.store : '✓ Trip saved · ' + g.store + (fare ? '' : ' · add the fare with the bill'));
+      if (fails && !none) setBook(k, true);            // keep the green button so it can be saved again
+      toast(fails ? '⚠ ' + fails + ' not saved: check signal and tap again' : none ? '✓ Removed · no trip · ' + g.store : '✓ Trip saved · ' + g.store + (fare ? '' : ' · add the fare with the bill'));
       load();
     });
   }
   function plan(g, p) {
-    var ms = Date.now();
-    noteAll(g.ts.map(function (x) { return x.t.id; }), 'Porter plan ' + p + ' ' + ms).then(function (f) { if (f) toast('⚠ Not saved: check signal'); load(); });
-    OPEN[g.k] = false; draw();
+    noteAll(g.ts.map(function (x) { return x.t.id; }), 'Porter plan ' + p + ' ' + Date.now()).then(function (f) { if (f) toast('⚠ Not saved: check signal'); load(); });
+    toast(p === 'urgent' ? '🔴 ' + g.store + ' moved to Urgent' : '🌙 ' + g.store + ' moved to the evening run');
   }
   function saveFare(key) {
     var x = findTrip(key); if (!x) return;
@@ -672,13 +728,64 @@
     if (!el) { el = document.createElement('div'); el.id = 'tripToast'; el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));width:min(92%,440px);box-sizing:border-box;z-index:30;padding:13px 18px;border-radius:22px;font-size:13px;line-height:1.4;background:rgba(22,21,20,.92);color:#fff;text-align:center;pointer-events:none;transition:opacity .2s'; document.body.appendChild(el); }
     el.textContent = text; el.style.opacity = '1'; clearTimeout(toast.t); toast.t = setTimeout(function () { el.style.opacity = '0'; }, 4000);
   }
-  // IST tab: "Book Porter" on a line another store asked for → we do not book (their Porter, their bill)
+  // ---------- from IST: go to that store's Porter card (never straight into the Porter app)
+  function goPorter(store) {
+    FOCUS = norm(store || ''); FOCUS_DONE = false;
+    var tb = document.querySelector('#seg [data-v=vTrips]'); if (!tb) return;
+    tb.click(); load();
+    if (FOCUS && !findG(FOCUS)) toast('Request is saving · ' + store + ' shows here in a few seconds');
+    setTimeout(function () { if (FOCUS && !FOCUS_DONE) { FOCUS = ''; draw(); } }, 30000);
+  }
+  window.__tripsGo = goPorter;
+
+  // ---------- IST Ask card: step "3 · Porter" (Customer waiting / Evening run)
+  function askStore() { var v = $('vIst'), sv = v && v.querySelector('[data-a=rsave]'), c = sv && sv.closest('.card'), it = c && c.querySelector('.it'); return it ? it.textContent.trim() : ''; }
+  function pickOf(st) { return PICK && PICK.store === norm(st) && Date.now() - PICK.at < 3600e3 ? PICK.p : ''; }
+  function paintPick() {
+    var box = $('pPlan'); if (!box) return;
+    var p = pickOf(askStore());
+    Array.prototype.forEach.call(box.querySelectorAll('[data-pp]'), function (b) {
+      var on = b.getAttribute('data-pp') === p, cls = 'chip ' + (b.getAttribute('data-pp') === 'urgent' ? 'u' : 'e') + (on ? ' on' : '');
+      if (b.className !== cls) b.className = cls;
+    });
+    var m = $('pPlanMsg'), txt = p === 'urgent' ? 'Shows on top in Porter · book within 10 min' : p === 'evening' ? 'Waits for tonight’s run · one Porter per store, by ' + ampm(CUT) : 'Pick one · it decides when Porter is booked';
+    if (m && m.textContent !== txt) m.textContent = txt;
+    if (p && box.classList.contains('need')) box.classList.remove('need');
+  }
+  function decorate() {
+    var v = $('vIst'); if (!v) return;
+    var sv = v.querySelector('[data-a=rsave]'); if (!sv) return;
+    if ($('pPlan')) return paintPick();
+    var d = document.createElement('div'); d.id = 'pPlan';
+    d.innerHTML = '<div class="q">3 · Porter</div><div class="chips"><button type="button" class="chip u" data-pp="urgent">🔴 Customer waiting · urgent</button><button type="button" class="chip e" data-pp="evening">🌙 Evening run</button></div><div class="meta" id="pPlanMsg"></div>';
+    var tog = sv.previousElementSibling; sv.parentNode.insertBefore(d, tog && tog.querySelector && tog.querySelector('.tog') ? tog : sv);
+    paintPick();
+  }
+
+  // ---------- taps that start in the IST tab (caught before the IST code sees them)
   document.addEventListener('click', function (e) {
-    var b = e.target && e.target.closest ? e.target.closest('#vIst [data-a=porter]') : null; if (!b) return;
+    var tg = e.target; if (!tg || !tg.closest) return;
+    var pp = tg.closest('#pPlan [data-pp]');
+    if (pp) { e.preventDefault(); e.stopPropagation(); PICK = { store: norm(askStore()), p: pp.getAttribute('data-pp'), at: Date.now() }; lsw(PK_KEY, JSON.stringify(PICK)); return paintPick(); }
+    var rsave = tg.closest('#vIst [data-a=rsave]');
+    if (rsave) {
+      var st = askStore(), p = pickOf(st);
+      if (!p) { e.preventDefault(); e.stopPropagation(); var box = $('pPlan'); if (box) { box.classList.add('need'); try { box.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e2) {} } return; }
+      PLANS = PLANS.filter(function (x) { return norm(x.store) !== norm(st); });      // newest pick for this store wins
+      PLANS.push({ store: st, p: p, at: Date.now(), by: me() }); savePlans(); LASTASK = st;
+      [6000, 15000, 30000, 60000].forEach(function (ms) { setTimeout(load, ms); });
+      return;                                          // the IST code saves the request as before
+    }
+    var tb = tg.closest('#istToast button');
+    if (tb && /porter/i.test(tb.textContent || '')) { e.preventDefault(); e.stopPropagation(); var el = $('istToast'); if (el) el.className = 'hide'; return goPorter(LASTASK); }
+    var b = tg.closest('#vIst [data-a=porter]'); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
     var id = b.getAttribute('data-id'), t = null, line = b.closest('.tk'), meta = line ? line.querySelector('.meta') : null;
     T.t.forEach(function (x) { if (x.id === id) t = x; });
     var theyAsked = (t && !isWe(t)) || (meta && / asked us/.test(meta.textContent || ''));   // the line itself says "<store> asked us"
-    if (theyAsked) { e.preventDefault(); e.stopPropagation(); toast('They asked: their Porter picks up, they pay. We do not book.'); }
+    if (theyAsked) return toast('They asked: their Porter picks up, they pay. We do not book.');
+    var store = t ? t.store : meta ? String(meta.textContent || '').split(' · ')[0].replace(/ asked us$/, '').trim() : '';
+    goPorter(store);
   }, true);
   window.__trips = { load: load, groups: groups, trips: trips, tokens: tokens };   // for testing
 })();
