@@ -1,5 +1,7 @@
 /*
- * CK Stock Check · EOSS DISCOUNT · disc.js · v1.1 · 18 Dec 2026
+ * CK Stock Check · EOSS DISCOUNT · disc.js · v1.2 · 20 Dec 2026
+ * v1.2: EOSS list has 3 views: Summary (categories: styles + pcs), Sizes (pcs per size per
+ *       category; 0 red, 1–2 amber; tap a size → those styles) and Styles (each row shows its sizes).
  * v1.1: the discount line and the sticker list use the sticker colours
  *       (20% yellow · 30% blue · 40% purple); any other % stays black.
  * Loaded by the 2 loader lines at the end of ist.js. Talks to Disc.gs (call discList).
@@ -97,34 +99,51 @@
     var a = $('dscLink');
     if (!has()) { if (a) a.parentNode.removeChild(a); return; }
     if (!a) { a = document.createElement('button'); a.type = 'button'; a.id = 'dscLink'; a.className = 'dscl'; v.appendChild(a); }
-    var t = 'EOSS sticker list · ' + Object.keys(D.s).length + ' styles' + (D.at ? ' · list of ' + D.at : '');
+    var t = 'EOSS list · ' + Object.keys(D.s).length + ' styles' + (D.at ? ' · list of ' + D.at : '');
     if (a.textContent !== t) a.textContent = t;
   }
-  var F = { p: 'all' };
+  // ---------- EOSS list (v1.2): Summary (categories) · Sizes (pcs per size) · Styles
+  var F = { p: 'all', v: 'sum', c: null, z: null };
+  var ORD = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL', '4XL'];
+  function zk(s) { s = String(s).toUpperCase().trim(); var i = ORD.indexOf(s); if (i >= 0) return [0, i, s]; var n = parseFloat(s); if (!isNaN(n)) return [1, n, s]; return [2, 0, s]; }
+  function zsort(a, b) { var x = zk(a), y = zk(b); return x[0] - y[0] || x[1] - y[1] || (x[2] < y[2] ? -1 : x[2] > y[2] ? 1 : 0); }
+  function n_(x) { return Number(x).toLocaleString('en-IN'); }
   function list() {
     var I = idx(); if (!I || !has()) return null;
-    var st = {};                                                       // style → pieces by discount (barcode first, then style)
+    var st = {};                                                       // style → discount → pieces by size (barcode first, then style)
     I.skus.forEach(function (k) {
-      var key = String(k[0]).toUpperCase(), nk = key.replace(/\s+/g, ''), o = st[key] = st[key] || { by: {}, on: false };
+      var key = String(k[0]).toUpperCase(), nk = key.replace(/\s+/g, '');
       var p = D.b[k[2]] != null ? D.b[k[2]] : (D.s[nk] != null ? D.s[nk] : null);
       if (p == null) return;
-      o.on = true; o.by[p] = (o.by[p] || 0) + (Number(k[4]) || 0);
+      var o = st[key] = st[key] || {}, r = o[p] = o[p] || { pcs: 0, sz: {} }, q = Math.max(0, Number(k[4]) || 0), z = String(k[1] == null ? '' : k[1]).trim() || '–';
+      r.pcs += q; r.sz[z] = (r.sz[z] || 0) + q;
     });
     var rows = [], hit = {};
     Object.keys(st).forEach(function (key) {
-      var o = st[key], nk = key.replace(/\s+/g, ''), ps = Object.keys(o.by);
-      if (!o.on) return;
-      hit[nk] = 1;
-      var it = I.styles[key] || {};
+      var o = st[key], ps = Object.keys(o), it = I.styles[key] || {};
+      hit[key.replace(/\s+/g, '')] = 1;
       ps.forEach(function (p) {
-        if (o.by[p] <= 0) return;
-        rows.push({ st: it.style || key, p: Number(p), pcs: o.by[p], mixed: ps.length > 1, cat: [tc(it.gender), tc(it.cat)].filter(Boolean).join(' · ') || 'Other', d: [tc(it.desc), tc(it.colour)].filter(Boolean).join(' · ') });
+        if (o[p].pcs <= 0) return;
+        rows.push({ st: it.style || key, p: Number(p), pcs: o[p].pcs, sz: o[p].sz, mixed: ps.length > 1, cat: [tc(it.gender), tc(it.cat)].filter(Boolean).join(' · ') || 'Other', d: [tc(it.desc), tc(it.colour)].filter(Boolean).join(' · ') });
       });
     });
     var miss = Object.keys(D.s).filter(function (k) { return !hit[k]; }).length;
     return { rows: rows, miss: miss };
   }
-  function openList() {
+  function byCat(rows) {                                               // category → styles, pcs, pcs by discount, pcs by size
+    var C = {};
+    rows.forEach(function (r) {
+      var c = C[r.cat] = C[r.cat] || { cat: r.cat, st: {}, pcs: 0, byP: {}, sz: {} };
+      c.st[r.st] = 1; c.pcs += r.pcs; c.byP[r.p] = (c.byP[r.p] || 0) + r.pcs;
+      Object.keys(r.sz).forEach(function (z) { c.sz[z] = (c.sz[z] || 0) + r.sz[z]; });
+    });
+    return Object.keys(C).map(function (k) { var c = C[k]; c.n = Object.keys(c.st).length; return c; }).sort(function (a, b) { return b.pcs - a.pcs; });
+  }
+  function szLine(sz, hi) {
+    return Object.keys(sz).sort(zsort).map(function (z) { var q = sz[z]; return '<u class="' + (q <= 0 ? 'z' : q <= 2 ? 'lo' : '') + (hi === z ? ' hi' : '') + '">' + esc(z) + ' <b>' + q + '</b></u>'; }).join('');
+  }
+  var CATS = [];
+  function openList(keepScroll) {
     var L = list(); if (!L) return;
     var ov = $('dscOv');
     if (!ov) {
@@ -134,28 +153,61 @@
         var t = e.target.closest('button'); if (!t) return;
         if (t.hasAttribute('data-x')) { close(); return; }
         if (t.hasAttribute('data-p')) { F.p = t.getAttribute('data-p'); openList(); return; }
+        if (t.hasAttribute('data-v')) { F.v = t.getAttribute('data-v'); if (F.v !== 'sty') { F.c = null; F.z = null; } openList(); return; }
+        if (t.hasAttribute('data-clr')) { F.c = null; F.z = null; openList(); return; }
+        if (t.hasAttribute('data-c')) { F.c = CATS[+t.getAttribute('data-c')]; F.z = t.getAttribute('data-z'); F.v = 'sty'; openList(); return; }
         if (t.hasAttribute('data-st')) { var s = t.getAttribute('data-st'); close(); var q = $('q'), f = $('searchForm'); if (q && f) { q.value = s; f.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); } }
       });
     }
     var ps = {}; L.rows.forEach(function (r) { ps[r.p] = (ps[r.p] || 0) + r.pcs; });
     var keys = Object.keys(ps).map(Number).sort(function (a, b) { return a - b; });
     if (F.p !== 'all' && !ps[F.p]) F.p = 'all';
-    var h = '<div class="dsch"><b>EOSS sticker list</b><button type="button" data-x="1" aria-label="Close">×</button></div>';
-    h += '<div class="dscc"><button type="button" data-p="all" class="' + (F.p === 'all' ? 'on' : '') + '">All</button>' + keys.map(function (p) { return '<button type="button" data-p="' + p + '" class="' + (String(F.p) === String(p) ? 'on' : '') + (stk(p) ? ' k' + stk(p)[0] : '') + '">' + p + '% · ' + ps[p] + ' pcs</button>'; }).join('') + '</div>';
-    keys.filter(function (p) { return F.p === 'all' || String(F.p) === String(p); }).forEach(function (p) {
-      var rs_ = L.rows.filter(function (r) { return r.p === p; }), cats = {};
-      rs_.forEach(function (r) { (cats[r.cat] = cats[r.cat] || []).push(r); });
-      var k = stk(p);
-      h += '<div class="dscp' + (k ? ' k' + k[0] : '') + '"><b>' + p + '% OFF' + (k ? '<small>' + k[1] + ' sticker</small>' : '') + '</b><span>' + rs_.length + (rs_.length === 1 ? ' style · ' : ' styles · ') + ps[p] + ' pcs</span></div>';
-      Object.keys(cats).sort().forEach(function (c) {
-        var cr = cats[c].sort(function (a, b) { return b.pcs - a.pcs; });
-        h += '<div class="dscg">' + esc(c) + ' · ' + cr.reduce(function (a, r) { return a + r.pcs; }, 0) + ' pcs</div>';
-        h += cr.map(function (r) { return '<button type="button" class="dscr" data-st="' + esc(r.st) + '"><span><b>' + esc(r.st) + '</b>' + (r.mixed ? ' <i>varies by size</i>' : '') + '<small>' + esc(r.d) + '</small></span><em>' + r.pcs + '</em></button>'; }).join('');
+    var R = L.rows.filter(function (r) { return F.p === 'all' || String(F.p) === String(r.p); });
+    var cats = byCat(R); CATS = cats.map(function (c) { return c.cat; });
+    var nst = {}; R.forEach(function (r) { nst[r.st] = 1; });
+    var tot = R.reduce(function (a, r) { return a + r.pcs; }, 0);
+
+    var h = '<div class="dsch"><b>EOSS list</b><button type="button" data-x="1" aria-label="Close">×</button></div>';
+    h += '<div class="dscc"><button type="button" data-p="all" class="' + (F.p === 'all' ? 'on' : '') + '">All · ' + n_(keys.reduce(function (a, p) { return a + ps[p]; }, 0)) + '</button>' + keys.map(function (p) { return '<button type="button" data-p="' + p + '" class="' + (String(F.p) === String(p) ? 'on' : '') + (stk(p) ? ' k' + stk(p)[0] : '') + '">' + p + '% · ' + n_(ps[p]) + ' pcs</button>'; }).join('') + '</div>';
+    h += '<div class="dscv">' + [['sum', 'Summary'], ['siz', 'Sizes'], ['sty', 'Styles']].map(function (v) { return '<button type="button" data-v="' + v[0] + '" class="' + (F.v === v[0] ? 'on' : '') + '">' + v[1] + '</button>'; }).join('') + '</div>';
+    if (R.length) {
+      var k0 = F.p !== 'all' && stk(+F.p);
+      h += '<div class="dsct' + (k0 ? ' k' + k0[0] : '') + '"><span><b>' + n_(tot) + '</b>pcs</span><span><b>' + n_(Object.keys(nst).length) + '</b>styles</span><span><b>' + cats.length + '</b>' + (cats.length === 1 ? 'category' : 'categories') + '</span></div>';
+    }
+
+    if (F.v === 'sum') {
+      h += cats.map(function (c, i) {
+        var sub = c.n + (c.n === 1 ? ' style' : ' styles');
+        if (F.p === 'all' && keys.length > 1) sub += ' · ' + keys.filter(function (p) { return c.byP[p]; }).map(function (p) { var k = stk(p); return '<i class="' + (k ? 'k' + k[0] : '') + '">' + p + '% ' + c.byP[p] + '</i>'; }).join(' ');
+        return '<button type="button" class="dscr" data-c="' + i + '"><span><b>' + esc(c.cat) + '</b><small>' + sub + '</small></span><em>' + n_(c.pcs) + '</em></button>';
+      }).join('');
+      if (cats.length) h += '<div class="dscn">Tap a category to see its styles.</div>';
+    } else if (F.v === 'siz') {
+      if (cats.length) h += '<div class="dscn dsclg"><u class="z">0</u> none left · <u class="lo">1–2</u> running low · tap a size to see the styles</div>';
+      h += cats.map(function (c, i) {
+        return '<div class="dscg">' + esc(c.cat) + ' · ' + n_(c.pcs) + ' pcs</div><div class="dscz">' +
+          Object.keys(c.sz).sort(zsort).map(function (z) { var q = c.sz[z]; return '<button type="button" data-c="' + i + '" data-z="' + esc(z) + '" class="' + (q <= 0 ? 'z' : q <= 2 ? 'lo' : '') + '"><small>' + esc(z) + '</small>' + q + '</button>'; }).join('') + '</div>';
+      }).join('');
+    } else {
+      if (F.c) h += '<div class="dscf"><span>' + esc(F.c) + (F.z ? ' · size ' + esc(F.z) : '') + '</span><button type="button" data-clr="1">Show all ×</button></div>';
+      keys.filter(function (p) { return F.p === 'all' || String(F.p) === String(p); }).forEach(function (p) {
+        var rs_ = R.filter(function (r) { return r.p === p && (!F.c || r.cat === F.c) && (!F.z || (r.sz[F.z] || 0) > 0); }), cs = {};
+        if (!rs_.length) return;
+        var pp = rs_.reduce(function (a, r) { return a + (F.z ? r.sz[F.z] : r.pcs); }, 0);
+        rs_.forEach(function (r) { (cs[r.cat] = cs[r.cat] || []).push(r); });
+        var k = stk(p);
+        h += '<div class="dscp' + (k ? ' k' + k[0] : '') + '"><b>' + p + '% OFF' + (k ? '<small>' + k[1] + ' sticker</small>' : '') + '</b><span>' + rs_.length + (rs_.length === 1 ? ' style · ' : ' styles · ') + n_(pp) + ' pcs</span></div>';
+        Object.keys(cs).sort().forEach(function (c) {
+          var cr = cs[c].sort(function (a, b) { return F.z ? b.sz[F.z] - a.sz[F.z] : b.pcs - a.pcs; });
+          h += '<div class="dscg">' + esc(c) + ' · ' + n_(cr.reduce(function (a, r) { return a + (F.z ? r.sz[F.z] : r.pcs); }, 0)) + ' pcs</div>';
+          h += cr.map(function (r) { return '<button type="button" class="dscr" data-st="' + esc(r.st) + '"><span><b>' + esc(r.st) + '</b>' + (r.mixed ? ' <i>varies by size</i>' : '') + '<small>' + esc(r.d) + '</small><span class="dszl">' + szLine(r.sz, F.z) + '</span></span><em>' + (F.z ? r.sz[F.z] : r.pcs) + '</em></button>'; }).join('');
+        });
       });
-    });
+    }
     if (!L.rows.length) h += '<div class="dscn">No style on the discount list is in stock in this store.</div>';
     if (L.miss) h += '<div class="dscn">' + (L.miss === 1 ? '1 style on the head office list is' : L.miss + ' styles on the head office list are') + ' not in our stock report.</div>';
     ov.innerHTML = h; ov.classList.add('on'); document.documentElement.style.overflow = 'hidden';
+    if (!keepScroll) ov.scrollTop = 0;
   }
   function close() { var ov = $('dscOv'); if (ov) ov.classList.remove('on'); document.documentElement.style.overflow = ''; }
   document.addEventListener('click', function (e) { if (e.target && e.target.id === 'dscLink') openList(); });
@@ -183,6 +235,13 @@
     '.dscg{font-size:10px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:var(--muted,#8a847c);margin:16px 0 4px}' +
     '.dscr{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;text-align:left;border:0;border-bottom:1px solid var(--line,#e8e2d9);background:transparent;padding:11px 2px;font:inherit;color:var(--ink,#161514);cursor:pointer}' +
     '.dscr b{font-size:15px;font-weight:600}.dscr i{font-style:normal;font-size:10px;font-weight:600;color:var(--amb,#7a5200)}.dscr small{display:block;font-size:12px;color:var(--muted,#8a847c);margin-top:2px}.dscr em{font-style:normal;font-size:20px;font-weight:600}' +
+    '.dscv{display:flex;gap:0;margin:2px 0 6px;padding:3px;border-radius:12px;background:var(--soft,#f3efe9)}.dscv button{flex:1;height:38px;border:0;border-radius:9px;background:transparent;font:inherit;font-size:13px;font-weight:600;color:var(--muted,#8a847c);cursor:pointer;touch-action:manipulation}.dscv button.on{background:#fff;color:var(--ink,#161514);box-shadow:0 1px 3px rgba(0,0,0,.12)}' +
+    '.dsct{display:flex;justify-content:space-between;margin-top:10px;padding:12px 16px;border-radius:12px;background:var(--ink,#161514);color:#fff}.dsct.ky{background:#ffe014;color:#161514}.dsct.kb{background:#1f9de2;color:#161514}.dsct.kp{background:#9a6ee0;color:#161514}.dsct span{font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.85}.dsct b{display:block;font-size:22px;letter-spacing:0;text-transform:none;opacity:1}' +
+    '.dscr small i{font-style:normal;font-size:11px;font-weight:600;color:var(--ink,#161514);margin-right:4px}.dscr small i.ky::before,.dscr small i.kb::before,.dscr small i.kp::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:3px}.dscr small i.ky::before{background:#ffe014}.dscr small i.kb::before{background:#1f9de2}.dscr small i.kp::before{background:#9a6ee0}' +
+    '.dscz{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:6px}.dscz button{border:0;border-radius:10px;padding:8px 4px;background:var(--soft,#f3efe9);font:inherit;font-size:18px;font-weight:700;color:var(--ink,#161514);cursor:pointer;touch-action:manipulation}.dscz small{display:block;font-size:11px;font-weight:600;color:var(--muted,#8a847c)}' +
+    '.dscz .lo{background:#fbf1dc;color:#7a5200}.dscz .z{background:#fbe4e4;color:#8f2f36}' +
+    '.dszl{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.dszl u,.dsclg u{text-decoration:none;font-size:11px;padding:2px 6px;border-radius:6px;background:var(--soft,#f3efe9);color:var(--muted,#8a847c)}.dszl u b{color:var(--ink,#161514)}.dszl u.lo,.dsclg u.lo{background:#fbf1dc}.dszl u.z,.dsclg u.z{background:#fbe4e4}.dszl u.z b{color:#8f2f36}.dszl u.hi{box-shadow:inset 0 0 0 1.5px var(--ink,#161514)}' +
+    '.dscf{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;padding:8px 8px 8px 14px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line,#e8e2d9);font-size:13px;font-weight:600}.dscf button{border:0;border-radius:999px;padding:8px 12px;background:var(--soft,#f3efe9);font:inherit;font-size:12px;font-weight:600;color:var(--ink,#161514);cursor:pointer}' +
     '.dscn{font-size:13px;color:var(--muted,#8a847c);margin-top:18px}';
   document.head.appendChild(css);
 
