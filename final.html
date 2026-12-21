@@ -113,12 +113,19 @@ function item(st,z,bc){const it=IDX.styles[String(st).toUpperCase()];if(!it)retu
  else if(it.status==='Potential Set')say=`${w}${is} out. The main sizes are here.`;else if(it.status==='Broken')say=`${w}${is} out here.`;
  else if(it.status==='Cut Piece')say=`Only ${here.length===1?'1 size is':here.length+' sizes are'} left. Move it to the size rail.`;else{say=pc(tot)+' here.';more=!!out.length}
  h+=p1(esc(say));if(z&&(IDX.by[it.style]||[]).length&&sz.some(s=>s.z===z))h+=sub(`You scanned size ${esc(z)}.`);
- if(more&&t)h+=`<div data-pan="${esc(it.style)}" data-z="${esc(t)}"><p class="sub">Checking other stores for ${esc(t)}…</p></div>`;else h+=btn([['See other stores','wide']]);
+ if(more&&t)h+=`<div data-pan="${esc(it.style)}" data-z="${esc(t)}" data-out="${esc(JSON.stringify(out))}"${z===t?' data-want="1"':''}><p class="sub">Checking other stores for ${esc(out.length>3?out.length+' sizes':and(out))}…</p></div>`;else h+=btn([['See other stores','wide']]);
  return h}
-async function fillPan(el){const st=el.dataset.pan,z=el.dataset.z,it=IDX.styles[st.toUpperCase()];try{const r=await pan(st);if(r.off||r.none||!r.ok)throw 0;const rows=((r.item&&r.item.k&&r.item.k[z])||[]).filter(x=>x[3]>0);
- if(!rows.length){el.innerHTML=sub(`No other CK store has size ${esc(z)}. Stock of ${day(r.date)}.`)+btn([['See other sizes','wide']]);return}
- const a=rows[0],b=rows[1],w=x=>esc(store(x[0]))+(x[2]>0?', '+esc(cap(x[1])):'');
- el.innerHTML=p1(`${w(a)} has ${a[3]} in ${esc(z)}.`)+sub((b?`${w(b)} has ${b[3]}. `:'')+`Stock of ${day(r.date)}, so call first.`)+btn([['Ask '+store(a[0]),'ask',JSON.stringify([it.style,z,a[0],a[1],a[3]])],['See all stores','wide']]);
+const and=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
+/* every missing size, not only one: the nearest store that covers the most of them first, then one row per size */
+async function fillPan(el){const st=el.dataset.pan,t=el.dataset.z,out=JSON.parse(el.dataset.out),want=el.dataset.want,it=IDX.styles[st.toUpperCase()];try{const r=await pan(st);if(r.off||r.none||!r.ok)throw 0;
+ const k=(r.item&&r.item.k)||{},at={},got=[],none=[],S={};out.forEach(z=>{const L=(k[z]||[]).filter(x=>x[3]>0);if(!L.length){none.push(z);return}at[z]=L;got.push(z);L.forEach(x=>{const o=S[x[0]]=S[x[0]]||{x,zs:[],n:0};o.zs.push(z);o.n+=x[3]})});
+ if(!got.length){el.innerHTML=sub(`No other CK store has size ${esc(and(out))}. Stock of ${day(r.date)}.`)+btn([['See other sizes','wide']]);return}
+ const w=x=>esc(store(x[0]))+(x[2]>0?', '+esc(cap(x[1])):''),a=Object.values(S).filter(o=>!want||!at[t]||o.zs.includes(t)).sort((p,q)=>p.x[2]-q.x[2]||q.zs.length-p.zs.length||q.n-p.n)[0],one=a.zs.length===1,go=[['Ask '+store(a.x[0]),'ask',JSON.stringify([it.style,one?a.zs[0]:a.zs,a.x[0],a.x[1],a.n])],['See all stores','wide']];
+ if(!at[t]){el.dataset.z=a.zs[0];if(cur&&cur.it.style===it.style&&cur.z===t)cur.z=a.zs[0]}
+ let h=p1(`${w(a.x)} has ${one?`${a.n} in ${esc(a.zs[0])}`:esc(and(a.zs))}.`);
+ if(out.length===1){const b=at[got[0]].find(x=>x[0]!==a.x[0]);h+=sub((b?`${w(b)} has ${b[3]}. `:'')+`Stock of ${day(r.date)}, so call first.`)+btn(go)}
+ else{h+=sub(`Stock of ${day(r.date)}, so call first.`)+`<div class="rows">${got.map(z=>{const x=at[z].find(y=>y[0]===a.x[0])||at[z][0];return `<button type="button" class="hit" data-do="ask" data-v="${esc(JSON.stringify([it.style,z,x[0],x[1],x[3]]))}"><span><b>${esc(z)}</b><small>${w(x)}</small></span><em>${pc(x[3])}</em></button>`}).join('')}</div>`+(none.length?sub(`No other CK store has ${esc(and(none))}.`):'')+btn(go)}
+ el.innerHTML=h;
  }catch(e){el.innerHTML=sub('Other stores’ stock isn’t available right now.')}}
 const day=d=>{if(!d)return 'the last upload';const x=new Date(d+'T12:00:00');return isNaN(x)?esc(d):x.getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][x.getMonth()]};
 
@@ -133,7 +140,7 @@ async function wide(st,z,p){const it=IDX.styles[String(st).toUpperCase()]||(cur&
  if(o&&o.stores){const q={};rows.forEach(x=>q[x[0]]=x[3]);const L=Object.keys(o.stores).filter(i=>i!==String(o.own)).map(i=>o.stores[i]).filter(s=>s&&s[4]<=TIER[p]).sort((a,b)=>a[4]-b[4]);if(L.length>1)h+=`<div class="ln many">${line(L.map(s=>q[s[1]]||0),cur.col)}</div>`+`<p class="fine" style="margin-top:8px">Each part of the line is one of ${L.length} stores. A break is a store without it.</p>`}
  if(rows.length)h+=`<div class="rows">${rows.slice(0,12).map(x=>`<button type="button" class="hit" data-do="ask" data-v="${esc(JSON.stringify([it.style,z,x[0],x[1],x[3]]))}"><span><b>${esc(store(x[0]))}</b><small>${esc(cap(x[1]))}</small></span><em>${pc(x[3])}</em></button>`).join('')}</div>`+(rows.length>12?`<p class="fine">And ${rows.length-12} more.</p>`:'');
  else if(p<3)h+=btn([[p===1?'Look in South India':'Look in all India','place',p+1]]);return h}
-function askMsg(v){const [st,z,n,town,q]=JSON.parse(v),it=IDX.styles[String(st).toUpperCase()]||{},m=`Hi team, this is CK Sarath City, Hyderabad. Do you have this piece physically?\n${st}, ${[cap(it.desc),low(it.colour)].filter(Boolean).join(', ')}\nSize ${z}, 1 piece\nThank you.`;
+function askMsg(v){const [st,z,n,town,q]=JSON.parse(v),it=IDX.styles[String(st).toUpperCase()]||{},m=`Hi team, this is CK Sarath City, Hyderabad. Do you have ${Array.isArray(z)?'these pieces':'this piece'} physically?\n${st}, ${[cap(it.desc),low(it.colour)].filter(Boolean).join(', ')}\n${[].concat(z).map(x=>`Size ${x}, 1 piece`).join('\n')}\nThank you.`;
  return p1(`Here’s the message for ${esc(store(n))}.`,1)+`<div class="msg">${esc(m)}</div>`+`<div class="go"><a href="https://wa.me/?text=${encodeURIComponent(m)}" target="_blank" rel="noopener">Open WhatsApp</a><button type="button" data-do="copy">Copy</button></div>`+sub('Nothing is saved from this test page. Record the IST in the live app.')}
 
 /* questions */
