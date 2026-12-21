@@ -30,9 +30,11 @@ h1{font-weight:400;font-size:clamp(33px,9.5vw,42px);line-height:1.1;letter-spaci
 .nm{color:var(--soft)}.nm b{color:var(--ink);font-weight:500}
 .pr{display:flex;align-items:baseline;gap:12px;margin-top:4px}.pr b{font-weight:300;font-size:clamp(56px,17vw,76px);line-height:1.05;letter-spacing:-.055em}.pr s{color:var(--soft)}
 .say{font-size:22px;line-height:1.3;letter-spacing:-.018em;margin-top:22px;text-wrap:pretty}.sub{color:var(--soft);margin-top:5px}
-.ln{margin-top:22px}.bar{display:grid;height:62px;position:relative}.bar i{position:relative;border-bottom:4px solid var(--c);background:linear-gradient(to top,color-mix(in srgb,var(--c) 26%,transparent),transparent);margin-right:-.2px;transform-origin:0 100%;animation:grow .9s .15s var(--ease) both}.bar i.join{animation:grow 1.1s .5s var(--ease) both}@keyframes grow{from{transform:scaleX(0)}}
+.ln{margin-top:22px}.bar{display:grid;height:62px;position:relative}.bar i{position:relative;height:62px;margin-right:-.2px;transform-origin:0 100%;animation:grow .9s .15s var(--ease) both}.bar i.join{animation:grow 1.1s .5s var(--ease) both}@keyframes grow{from{transform:scaleX(0)}}
+.bar svg{position:absolute;left:0;bottom:0;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1}.bar svg+svg{height:4px}.bar svg:first-child{opacity:.24;-webkit-mask-image:linear-gradient(to top,#000,transparent);mask-image:linear-gradient(to top,#000,transparent)}
+.d20{color:#e3b900}.d30{color:#1f9de2}.d40{color:#9a6ee0}
 .lb{display:grid;text-align:center;padding-top:9px}.lb small{display:block;font-size:14px;color:var(--soft);line-height:1.25}.lb b{display:block;font-weight:400;font-size:27px;letter-spacing:-.03em;line-height:1.25}.lb .no small,.lb .no b{color:var(--red)}
-.many .bar{height:54px}.many .bar i{border-bottom-width:3px;margin-right:0}
+.many .bar{height:54px}.many .bar i{height:54px;margin-right:0}.many .bar svg+svg{height:3px}
 .go{display:flex;gap:8px;margin-top:20px;flex-wrap:wrap}.go button{min-height:50px;border-radius:25px;padding:0 19px;font-weight:500;background:var(--ink);color:var(--bg)}.go button+button{background:var(--fill);color:var(--ink)}.go.done{display:none}
 .row{display:flex;justify-content:space-between;gap:14px;padding:14px 0;border-top:1px solid var(--line)}.rows{margin-top:16px}.row span{color:var(--soft);text-align:right}.row b{font-weight:500}
 .wait{width:46px;height:3px;border-radius:2px;background:var(--ink);animation:w .7s infinite alternate ease-in-out;transform-origin:0}@keyframes w{from{transform:scaleX(.2)}}
@@ -74,7 +76,7 @@ const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k)||'';if(v===
 const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const SCAN='<svg viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M8 9v6M12 9v6M16 9v6"/></svg>',SEND='<svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
 const COL={20:'#e3b900',30:'#1f9de2',40:'#9a6ee0'},P=['Sarath City','Hyderabad','South India','All India'],TIER=[0,0,2,3];
-let pin=ls('sc_pin')||ls('ck_stock_pin'),IDX=null,DISC=null,OWN=null,OWNP=null,PAN={},IST=null,place=0,cur=null,seq=0,checked=0;
+let pin=ls('sc_pin')||ls('ck_stock_pin'),IDX=null,DISC=null,OWN=null,OWNP=null,PAN={},IST=null,place=0,cur=null,seq=0,checked=0,picked=0;
 
 /* ---------- the doors (read only) */
 async function call1(fn,args){if(!OK_FN[fn])throw new Error('This test page only reads');const c=new AbortController(),t=setTimeout(()=>c.abort(),45000);try{const r=await fetch(API,{method:'POST',body:JSON.stringify({fn,args:args||[]}),headers:{'Content-Type':'text/plain;charset=utf-8'},redirect:'follow',signal:c.signal});if(!r.ok)throw new Error('Server '+r.status);const j=await r.json();if(!j||!j.ok)throw new Error((j&&j.error)||'No answer');return j}finally{clearTimeout(t)}}
@@ -96,7 +98,8 @@ function store(n){let s=String(n||'').replace(/^CK[JUL]?[- ]?(FSS|FS|FCC|SIS|MBO
 const pc=n=>n+(n===1?' piece':' pieces');
 
 /* ---------- drawing */
-function line(v,c){let h='',i=0;while(i<v.length){if(!v[i]){i++;continue}let j=i;while(j<v.length&&v[j])j++;h+=`<i style="grid-column:${i+1}/${j+1};grid-row:1"></i>`;i=j}return `<div class="bar" style="--c:${c};grid-template-columns:repeat(${v.length},minmax(0,1fr))" aria-hidden="true">${h}</div>`}
+const BAR='<svg viewBox="0 0 1 1" preserveAspectRatio="none"><path d="M0 .5H1"/></svg>';
+function line(v,c){let h='',i=0;while(i<v.length){if(!v[i]){i++;continue}let j=i;while(j<v.length&&v[j])j++;h+=`<i style="grid-column:${i+1}/${j+1};grid-row:1">${BAR+BAR}</i>`;i=j}return `<div class="bar${(k=>k?' d'+k:'')(Object.keys(COL).find(k=>COL[k]===c))}" style="grid-template-columns:repeat(${v.length},minmax(0,1fr))" aria-hidden="true">${h}</div>`}
 const labels=(z,q)=>`<div class="lb${z.length>7?' tight':''}" style="grid-template-columns:repeat(${z.length},minmax(0,1fr))">${z.map((s,i)=>`<div class="${q[i]?'':'no'}"><small>${esc(s)}</small><b>${q[i]}</b></div>`).join('')}</div>`;
 const btn=a=>`<div class="go">${a.map(b=>`<button type="button" data-do="${b[1]}"${b[2]!=null?` data-v="${esc(b[2])}"`:''}>${esc(b[0])}</button>`).join('')}</div>`;
 const p1=(t,top)=>`<p class="say"${top?' style="margin-top:0"':''}>${t}</p>`,sub=t=>`<p class="sub">${t}</p>`;
@@ -107,27 +110,28 @@ function hit(it,right){const q=sizes(it.style).reduce((a,s)=>a+s.q,0);return `<b
 function target(sz,scanned){const out=sz.filter(s=>!s.q);if(!out.length)return null;return (out.find(s=>s.z===scanned)||out.find(s=>s.core)||out[0]).z}
 function item(st,z,bc){const it=IDX.styles[String(st).toUpperCase()];if(!it)return p1('I couldn’t find that style.',1);
  const sz=sizes(it.style),tot=sz.reduce((a,s)=>a+s.q,0),out=sz.filter(s=>!s.q).map(s=>s.z),here=sz.filter(s=>s.q),d=pct(it,bc),off=d>0?d:0,m=+it.mrp||0,t=target(sz,z);
- cur={it,z:t||z||(sz[0]&&sz[0].z),col:COL[off]||'currentColor'};
+ cur={it,z:out.length===1?t:'',col:COL[off]||'currentColor'};
  let h=nm(it)+(m?`<p class="pr"><b>${rs(m*(100-off)/100)}</b>${off?`<span>${off}% off <s>${rs(m)}</s></span>`:d===-1?'<span>Discount depends on size. Scan the tag.</span>':''}</p>`:'');
  if(sz.length)h+=`<div class="ln">${line(sz.map(s=>s.q),cur.col)}${labels(sz.map(s=>s.z),sz.map(s=>s.q))}</div>`;
  const w=out.length>3?out.length+' sizes':out.join(' and ').replace(/ and (?=.* and )/g,', '),is=out.length>1?' are':' is';
  let say='',more=true;
  if(!tot)say='Nothing left to sell here.';else if(it.status==='Full Set'||(!out.length&&STAT[it.status]!=null)){say='Every size is here. Keep it on display.';more=false}
  else if(it.status==='Potential Set')say=`${w}${is} out. The main sizes are here.`;else if(it.status==='Broken')say=`${w}${is} out here.`;
- else if(it.status==='Cut Piece')say=`Only ${here.length===1?'1 size is':here.length+' sizes are'} left. Move it to the size rail.`;else{say=pc(tot)+' here.';more=!!out.length}
+ else if(it.status==='Cut Piece')say=`Only ${here.length===1?'1 size is':here.length+' sizes are'} left. Move it to the size rail.`;else{say=pc(tot)+' here.'}
  h+=p1(esc(say));if(z&&(IDX.by[it.style]||[]).length&&sz.some(s=>s.z===z))h+=sub(`You scanned size ${esc(z)}.`);
- if(more&&t)h+=`<div data-pan="${esc(it.style)}" data-z="${esc(t)}" data-out="${esc(JSON.stringify(out))}"${z===t?' data-want="1"':''}><p class="sub">Checking other stores for ${esc(out.length>3?out.length+' sizes':and(out))}…</p></div>`;else h+=btn([['See other stores','wide']]);
+ if(more&&sz.length)h+=`<div data-pan="${esc(it.style)}" data-z="${esc(t||'')}" data-out="${esc(JSON.stringify(out))}"${t&&z===t?' data-want="1"':''}><p class="sub">Checking other stores${out.length?' for '+esc(out.length>3?out.length+' sizes':and(out)):''}…</p></div>`;else h+=btn([['See other stores','wide']]);
  return h}
 const and=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
 /* every missing size, not only one: the nearest store that covers the most of them first, then one row per size */
 async function fillPan(el){const st=el.dataset.pan,t=el.dataset.z,out=JSON.parse(el.dataset.out),want=el.dataset.want,it=IDX.styles[st.toUpperCase()];try{const r=await pan(st);if(r.off||r.none||!r.ok)throw 0;
- const k=(r.item&&r.item.k)||{},at={},got=[],none=[],S={};out.forEach(z=>{const L=(k[z]||[]).filter(x=>x[3]>0);if(!L.length){none.push(z);return}at[z]=L;got.push(z);L.forEach(x=>{const o=S[x[0]]=S[x[0]]||{x,zs:[],n:0};o.zs.push(z);o.n+=x[3]})});
+ const k=(r.item&&r.item.k)||{},at={},got=[],none=[],S={},have=sizes(it.style).map(s=>s.z),extra=Object.keys(k).filter(z=>!have.includes(z)&&k[z].some(x=>x[3]>0));
+ if(extra.length){out.push(...extra);out.sort(zcmp);el.dataset.out=JSON.stringify(out)}if(!out.length){el.innerHTML=btn([['See other stores','wide']]);return}out.forEach(z=>{const L=(k[z]||[]).filter(x=>x[3]>0);if(!L.length){none.push(z);return}at[z]=L;got.push(z);L.forEach(x=>{const o=S[x[0]]=S[x[0]]||{x,zs:[],n:0};o.zs.push(z);o.n+=x[3]})});
  if(!got.length){el.innerHTML=sub(`No other CK store has size ${esc(and(out))}. Stock of ${day(r.date)}.`)+btn([['See other sizes','wide']]);return}
  const w=x=>esc(store(x[0]))+(x[2]>0?', '+esc(cap(x[1])):''),a=Object.values(S).filter(o=>!want||!at[t]||o.zs.includes(t)).sort((p,q)=>p.x[2]-q.x[2]||q.zs.length-p.zs.length||q.n-p.n)[0],one=a.zs.length===1,go=[['Ask '+store(a.x[0]),'ask',JSON.stringify([it.style,one?a.zs[0]:a.zs,a.x[0],a.x[1],a.n])],['See all stores','wide']];
- if(!at[t]){el.dataset.z=a.zs[0];if(cur&&cur.it.style===it.style&&cur.z===t)cur.z=a.zs[0]}
+ if(cur&&cur.it.style===it.style)cur.z=out.length===1?out[0]:'';
  let h=p1(`${w(a.x)} has ${one?`${a.n} in ${esc(a.zs[0])}`:esc(and(a.zs))}.`);
  if(out.length===1){const b=at[got[0]].find(x=>x[0]!==a.x[0]);h+=sub((b?`${w(b)} has ${b[3]}. `:'')+`Stock of ${day(r.date)}, so call first.`)+btn(go)}
- else{h+=sub(`Stock of ${day(r.date)}, so call first.`)+`<div class="rows">${got.map(z=>{const x=at[z].find(y=>y[0]===a.x[0])||at[z][0];return `<button type="button" class="hit" data-do="ask" data-v="${esc(JSON.stringify([it.style,z,x[0],x[1],x[3]]))}"><span><b>${esc(z)}</b><small>${w(x)}</small></span><em>${pc(x[3])}</em></button>`}).join('')}</div>`+(none.length?sub(`No other CK store has ${esc(and(none))}.`):'')+btn(go)}
+ else{h+=sub(`We don’t have ${esc(out.length>4?'these sizes':and(out))}. Stock of ${day(r.date)}, so call first.`)+`<div class="rows">${got.map(z=>{const x=at[z].find(y=>y[0]===a.x[0])||at[z][0];return `<button type="button" class="hit" data-do="ask" data-v="${esc(JSON.stringify([it.style,z,x[0],x[1],x[3]]))}"><span><b>${esc(z)}</b><small>${w(x)}</small></span><em>${pc(x[3])}</em></button>`}).join('')}</div>`+(none.length?sub(`No other CK store has ${esc(and(none))}.`):'')+btn(go)}
  el.innerHTML=h;
  }catch(e){el.innerHTML=sub('Other stores’ stock isn’t available right now.')}}
 const day=d=>{if(!d)return 'the last upload';const x=new Date(d+'T12:00:00');return isNaN(x)?esc(d):x.getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][x.getMonth()]};
@@ -135,22 +139,30 @@ const day=d=>{if(!d)return 'the last upload';const x=new Date(d+'T12:00:00');ret
 /* the same product, a wider place: each part of the line is a store */
 async function wide(st,z,p){const it=IDX.styles[String(st).toUpperCase()]||(cur&&cur.it)||{style:st};p=p||1;const [r,o]=await Promise.all([pan(it.style),own().catch(()=>null)]);
  if(!r||!r.ok||r.off||r.none)return nm(it)+p1('Other stores’ stock isn’t available right now.');
- const k=(r.item&&r.item.k)||{},mine=IDX.styles[key(st)]||IDX.styles[String(st).toUpperCase()]?sizes(it.style):[],all=[...new Set([...mine.map(s=>s.z),...Object.keys(k)])].sort(zcmp);z=z&&all.includes(z)?z:(all.find(x=>(k[x]||[]).length)||all[0]);
+ const k=(r.item&&r.item.k)||{},mine=IDX.styles[key(st)]||IDX.styles[String(st).toUpperCase()]?sizes(it.style):[],all=[...new Set([...mine.map(s=>s.z),...Object.keys(k)])].sort(zcmp);z=z&&all.includes(z)?z:all.length===1?all[0]:'';if(!z&&all.length)return every(it,k,mine,all,p,r);
  const me=mine.find(s=>s.z===z),rows=(k[z]||[]).filter(x=>x[3]>0&&x[2]<=TIER[p]).sort((a,b)=>a[2]-b[2]||b[3]-a[3]),name=['','Hyderabad','South India','India'][p];
  cur=Object.assign(cur&&cur.it.style===it.style?cur:{it,col:COL[pct(it)]||'currentColor'},{z,p});
- let h=nm(it)+`<p class="say" style="margin-top:8px">${rows.length?`${rows.length} other ${rows.length===1?'store':'stores'} in ${name} ${rows.length===1?'has':'have'} size ${esc(z)}.`:`No other store in ${name} has size ${esc(z)}.`}</p>`+sub(`We have ${me?me.q:0}. Stock of ${day(r.date)}.`);
- h+=`<div class="zs" role="group" aria-label="Size">${all.map(x=>`<button type="button" data-do="size" data-v="${esc(x)}" aria-pressed="${x===z}">${esc(x)}</button>`).join('')}</div>`;
+ let h=nm(it)+`<p class="say" style="margin-top:8px">${rows.length?`${rows.length} other ${rows.length===1?'store':'stores'} in ${name} ${rows.length===1?'has':'have'} ${all.length>1?'size '+esc(z):'it'}.`:`No other store in ${name} has ${all.length>1?'size '+esc(z):'it'}.`}</p>`+sub(`We have ${me?me.q:0}. Stock of ${day(r.date)}.`);
+ if(all.length>1)h+=`<div class="zs" role="group" aria-label="Size"><button type="button" data-do="size" data-v="" aria-pressed="false">All</button>${all.map(x=>`<button type="button" data-do="size" data-v="${esc(x)}" aria-pressed="${x===z}">${esc(x)}</button>`).join('')}</div>`;
  if(o&&o.stores){const q={};rows.forEach(x=>q[x[0]]=x[3]);const L=Object.keys(o.stores).filter(i=>i!==String(o.own)).map(i=>o.stores[i]).filter(s=>s&&s[4]<=TIER[p]).sort((a,b)=>a[4]-b[4]);if(L.length>1)h+=`<div class="ln many">${line(L.map(s=>q[s[1]]||0),cur.col)}</div>`+`<p class="fine" style="margin-top:8px">Each part of the line is one of ${L.length} stores. A break is a store without it.</p>`}
  if(rows.length)h+=`<div class="rows">${rows.slice(0,12).map(x=>`<button type="button" class="hit" data-do="ask" data-v="${esc(JSON.stringify([it.style,z,x[0],x[1],x[3]]))}"><span><b>${esc(store(x[0]))}</b>${p>1?`<small>${esc(cap(x[1]))}</small>`:''}</span><em>${pc(x[3])}</em></button>`).join('')}</div>`+(rows.length>12?`<p class="fine">And ${rows.length-12} more.</p>`:'');
  else if(p<3)h+=btn([[p===1?'Look in South India':'Look in all India','place',p+1]]);return h}
+/* every size at other stores: the ones we do not have come first */
+function every(it,k,mine,all,p,r){const name=['','Hyderabad','South India','India'][p],q=z=>(mine.find(s=>s.z===z)||{q:0}).q,L=z=>(k[z]||[]).filter(x=>x[3]>0&&x[2]<=TIER[p]).sort((a,b)=>a[2]-b[2]||b[3]-a[3]),miss=all.filter(z=>!q(z)),got=miss.filter(z=>L(z).length),no=miss.filter(z=>!L(z).length),here=all.filter(z=>q(z)&&L(z).length);
+ cur=Object.assign(cur&&cur.it.style===it.style?cur:{it,col:COL[pct(it)]||'currentColor'},{z:'',p});
+ const row=z=>{const l=L(z),n=l.reduce((a,x)=>a+x[3],0);return `<button type="button" class="hit" data-do="size" data-v="${esc(z)}"><span><b>${esc(z)}</b><small>${esc(l.slice(0,2).map(x=>store(x[0])).join(', '))}${l.length>2?` and ${l.length-2} more`:''}</small></span><em>${pc(n)}</em></button>`};
+ let h=nm(it)+`<p class="say" style="margin-top:8px">${!miss.length?'We have every size.':got.length?`${got.length>4?got.length+' sizes':esc(and(got))} ${got.length>1?'are':'is'} at other stores in ${name}.`:`No other store in ${name} has the sizes we need.`}</p>`+sub(`${miss.length?`We don’t have ${miss.length>4?'these sizes':esc(and(miss))}. `:''}Stock of ${day(r.date)}.`);
+ if(got.length)h+=`<div class="rows">${got.map(row).join('')}</div>`;if(got.length&&no.length)h+=sub(`No store in ${name} has ${esc(and(no))}.`);
+ if(no.length&&p<3)h+=btn([[p===1?'Look in South India':'Look in all India','place',p+1]]);
+ if(here.length)h+=p1('We also have these.')+`<div class="rows">${here.map(row).join('')}</div>`;return h}
 function askMsg(v){const [st,z,n,town,q]=JSON.parse(v),it=IDX.styles[String(st).toUpperCase()]||{},m=`Hi team, this is CK Sarath City, Hyderabad. Do you have ${Array.isArray(z)?'these pieces':'this piece'} physically?\n${st}, ${[cap(it.desc),low(it.colour)].filter(Boolean).join(', ')}\n${[].concat(z).map(x=>`Size ${x}, 1 piece`).join('\n')}\nThank you.`;
  return p1(`Here’s the message for ${esc(store(n))}.`,1)+`<div class="msg">${esc(m)}</div>`+`<div class="go"><a href="https://wa.me/?text=${encodeURIComponent(m)}" target="_blank" rel="noopener">Open WhatsApp</a><button type="button" data-do="copy">Copy</button></div>`+sub('Nothing is saved from this test page. Record the IST in the live app.')}
 
 /* questions */
 function health(){const c=[0,0,0,0];let b=[],n=0;for(const k in IDX.styles){const it=IDX.styles[k],s=STAT[it.status];if(s==null)continue;c[s]++;n++;if(s===2)b.push(it)}b.sort((x,y)=>(y.sold||0)-(x.sold||0));
- return p1(`${c[0]} of ${n} styles are full sets.`,1)+`<div class="rows">${[['full sets',0],['with the main sizes here',1],['with a main size missing',2],['with 1 or 2 sizes left',3]].map(x=>`<div class="row"><b>${c[x[1]]}</b><span>${x[0]}</span></div>`).join('')}</div>`+(b.length?p1('Fix these first. They sell the most.')+`<div class="rows">${b.slice(0,6).map(it=>hit(it,(it.sold||0)+' sold')).join('')}</div>`:'')}
+ return p1(`${c[0]} of ${n} styles ${c[0]===1?'is a full set':'are full sets'}.`,1)+`<div class="rows">${[['full sets',0],['with the main sizes here',1],['with a main size missing',2],['with 1 or 2 sizes left',3]].map(x=>`<div class="row"><b>${c[x[1]]}</b><span>${x[0]}</span></div>`).join('')}</div>`+(b.length?p1('Fix these first. They sell the most.')+`<div class="rows">${b.slice(0,6).map(it=>hit(it,(it.sold||0)+' sold')).join('')}</div>`:'')}
 function eoss(){if(!DISC||DISC.none||!DISC.n)return p1('There’s no discount list in the sheet now.',1)+sub('Everything is at full price.');const g={};for(const k in IDX.styles){const it=IDX.styles[k],d=pct(it),q=sizes(it.style).reduce((a,s)=>a+s.q,0);if(d>0&&q){(g[d]=g[d]||[0,0]);g[d][0]++;g[d][1]+=q}}const ks=Object.keys(g).sort((a,b)=>b-a);
- return p1(`${ks.reduce((a,k)=>a+g[k][0],0)} styles here are on discount.`,1)+`<div class="rows">${ks.map(k=>`<div class="row"><b>${k}% off</b><span>${g[k][0]} styles, ${pc(g[k][1])}</span></div>`).join('')}</div>`}
+ const ns=ks.reduce((a,k)=>a+g[k][0],0);return p1(`${ns} ${ns===1?'style here is':'styles here are'} on discount.`,1)+`<div class="rows">${ks.map(k=>`<div class="row"><b>${k}% off</b><span>${g[k][0]} ${g[k][0]===1?'style':'styles'}, ${pc(g[k][1])}</span></div>`).join('')}</div>`}
 const ago=ms=>{const m=Math.max(0,Math.round((Date.now()-ms)/6e4));return m<60?m+' min':m<1440?Math.floor(m/60)+' h':Math.floor(m/1440)+(m<2880?' day':' days')};
 const coming=()=>{const o=[];(IST||[]).forEach(t=>{if(t.status!=='OPEN')return;(t.pieces||[]).forEach(p=>{if(p.state==='WAITING'&&p.dir==='IN')o.push({t,p})})});return o};
 function plan(t){let v='',at=0;String(t.note||'').replace(/Porter plan (urgent|evening) (\d{12,14})/g,(_,a,b)=>{if(+b>at){at=+b;v=a}});return {v,booked:/Porter booked/.test(t.note||'')}}
@@ -161,7 +173,7 @@ async function transfers(only){await ist();const c=only?urgent():null,open=(IST|
 /* find a product by code, digits or words */
 const SYN=[[/^(jeans?|denims?)$/,['JEAN','DENIM']],[/^(tees?|tshirts?|t-shirts?)$/,['T-SHIRT','TEE','TSHIRT']],[/^(hood(ie|y|ies)?|sweatshirts?)$/,['HOOD','SWEATSHIRT']],[/^polos?$/,['POLO']],[/^(trousers?|pants?|chinos?)$/,['TROUSER','PANT','CHINO']],[/^(men|mens|man)$/,['=MEN']],[/^(women|womens|woman|ladies)$/,['=WOMEN']]];
 const STOP=/^(who|has|have|is|are|the|a|an|in|any|we|do|show|me|find|for|of|size|sizes|where|which|store|stores|got|to|with|all|near|nearby|other|check|stock|price|please|and|hyderabad|south|india|region|city|sarath)$/;
-function words(q){const w=low(q).replace(/[?.,!]/g,' ').split(/\s+/).filter(x=>x&&!STOP.test(x)),zs=new Set(IDX.skus.map(s=>String(s[1]).toUpperCase()));let z='';const rest=w.filter(x=>{if(!z&&zs.has(x.toUpperCase())){z=x.toUpperCase();return false}return true});if(!rest.length)return {z,L:[]};
+function words(q){const w=low(q).replace(/[?.,!]/g,' ').split(/\s+/).filter(x=>x&&!STOP.test(x)),zs=new Set(IDX.skus.map(s=>String(s[1]).toUpperCase())),pk=cur&&PAN[key(cur.it.style)];if(pk&&pk.r.item)Object.keys(pk.r.item.k||{}).forEach(x=>zs.add(x.toUpperCase()));let z='';const rest=w.filter(x=>{if(!z&&zs.has(x.toUpperCase())){z=x.toUpperCase();return false}return true});if(!rest.length)return {z,L:[]};
  const L=[];for(const k in IDX.styles){const it=IDX.styles[k],g=String(it.gender||'').toUpperCase(),t=' '+[it.style,it.desc,it.colour,it.cat,it.sub].join(' ').toUpperCase()+' ';if(rest.every(x=>{const s=SYN.find(y=>y[0].test(x)),c=s?s[1]:[x.toUpperCase().replace(/([^S])S$/,'$1')];return c.some(v=>v[0]==='='?g===v.slice(1):(v==='SHIRT'?/[^-]SHIRT/.test(t.replace(/T-?SHIRT|SWEATSHIRT/g,'')):t.includes(v)))})){const sz=sizes(it.style),q2=z?(sz.find(s=>s.z.toUpperCase()===z)||{q:0}).q:sz.reduce((a,s)=>a+s.q,0);L.push([it,q2])}}
  L.sort((a,b)=>b[1]-a[1]);return {z,L}}
 function code(q){const k=key(q);if(/^\d+$/.test(k)&&!IDX.alias[k]){const n=k.replace(/^0+/,'')||'0',full=IDX.skus.filter(s=>String(s[2])===n);if(full.length)return {st:full[0][0],z:full[0][1],bc:full[0][2]};if(k.length<3)return null;const suf=k.length<=5?('00000'+k).slice(-5):k,seen={},m=IDX.skus.filter(s=>{const b='0000000000000'+s[2];return b.slice(-suf.length)===suf&&!seen[s[2]]&&(seen[s[2]]=1)});return m.length===1?{st:m[0][0],z:m[0][1],bc:m[0][2]}:m.length?{many:m}:{none:1}}return IDX.alias[k]?{st:IDX.alias[k]}:null}
@@ -169,13 +181,13 @@ async function away(q){const r=await ask('panFind',q);if(!r||!r.ok||r.off||r.non
   return nm(it)+p1('We don’t have this style. Other stores do.')+`<div class="rows">${rows.slice(0,8).map(x=>`<div class="row"><b>${esc(store(x[1]))}</b><span>Size ${esc(x[0])}, ${pc(x[4])}</span></div>`).join('')}</div>`+sub(`Stock of ${day(r.date)}.`)}
  if(r.matches&&r.matches.length)return p1('Which one is it?',1)+`<div class="rows">${r.matches.map(m=>`<button type="button" class="hit" data-do="away" data-v="${esc(m.barcode)}"><span><b>${esc(m.style)}</b><small>${esc(m.barcode)}</small></span><em>Size ${esc(m.size)}</em></button>`).join('')}</div>`;return p1('That isn’t in our stock, or in any other CK store.',1)+sub('Check the digits and try again.')}
 function understand(s,scanned){const q=s.trim(),t=low(q),p=/south|region/.test(t)?2:/\bindia\b|pan.?india/.test(t)?3:/hyderabad|nearby|other stores?/.test(t)?1:0,c=code(q);
- if(scanned)setPlace(0);if(p)setPlace(p);
+ const was=place;if(scanned)picked=0;setPlace(p||picked);
  if(c&&c.st)return say(scanned?'Scanned '+q.slice(-5):q,()=>place?wide(c.st,c.z,place):item(c.st,c.z,c.bc));
  if(c&&c.many)return say(q,()=>p1(`${c.many.length} pieces end in ${esc(q)}. Which one?`,1)+`<div class="rows">${c.many.slice(0,12).map(m=>`<button type="button" class="hit" data-do="code" data-v="${esc(m[2])}"><span><b>${esc(m[0])}</b><small>${esc(m[2])}</small></span><em>Size ${esc(m[1])}</em></button>`).join('')}</div>`);
  if(c&&c.none)return say(scanned?'Scanned '+q.slice(-5):q,()=>away(q));
  const w=words(q);
  if(!w.L.length){if(/porter|waiting|urgent/.test(t))return say(q,()=>transfers(true));if(/transfer|\bist\b|between|coming/.test(t))return say(q,()=>transfers());if(/eoss|discount|offer|sale|sticker|%/.test(t))return say(q,eoss);if(/health|broken|missing|full set|fix|today|cut piece/.test(t))return say(q,health);
-  if(cur&&(p||/who|where|other|size/.test(t)||w.z))return say(q,()=>wide(cur.it.style,w.z||cur.z,p||place||1))}
+  if(cur&&(p||/who|where|other|size/.test(t)||w.z))return say(q,()=>wide(cur.it.style,w.z||cur.z,p||was||1))}
  if(w.L.length===1){const it=w.L[0][0];return say(q,()=>p||place||/who|where/.test(t)?wide(it.style,w.z,p||place||1):item(it.style,w.z))}
  if(w.L.length){cur=null;return say(q,()=>p1(`${w.L.length} styles match${w.z?`, size ${esc(w.z)}`:''}.`,1)+`<div class="rows">${w.L.slice(0,12).map(x=>hit(x[0],w.z?(x[1]?pc(x[1]):'Out'):'')).join('')}</div>`+(w.L.length>12?`<p class="fine">Showing the 12 with the most stock. Add a colour or size to narrow it.</p>`:''))}
  if(/^[A-Z0-9-]{5,}$/i.test(key(q))&&/\d/.test(q))return say(q,()=>away(q));
@@ -189,8 +201,8 @@ function say(q,fn){const id=++seq,h=flow.querySelector('.home');if(h)h.remove();
  let r;try{r=fn()}catch(e){r=Promise.reject(e)}
  if(typeof r==='string')put(r);else r.then(put,e=>{console.error(e);put(p1('I couldn’t get that just now.',1)+sub(navigator.onLine===false?'There’s no internet. Stock in our store still works.':'Check the connection and try again.'))})}
 function setPlace(p){place=p;$('pn').textContent=P[p];$('dl').querySelectorAll('[data-p]').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===p)))}
-function home(){seq++;cur=null;setPlace(0);const n=Object.values(IDX.styles).filter(x=>x.status==='Broken').length,d=DISC&&DISC.n&&!DISC.none;
- flow.innerHTML=`<div class="home"><h1>What does your customer need?</h1><div><div class="sug"><button type="button" data-do="wait">Customers waiting<span id="hw"></span></button><button type="button" data-do="health">What needs fixing<span>${n} styles</span></button><button type="button" data-do="ist">Pieces coming in<span id="hc"></span></button>${d?'<button type="button" data-do="eoss">On discount<span>EOSS</span></button>':''}</div><p class="fine" style="margin-top:12px">${IDX.ready===false?'<span class="warn">The stock report is not ready. Don’t trust these numbers yet.</span><br>':''}Test page. Stock: ${esc(String(IDX.status||'').replace(/^[^\w]+/,''))}</p></div></div>`;flow.scrollTop=0;counts();ist().then(counts,()=>{})}
+function home(){seq++;cur=null;picked=0;setPlace(0);const n=Object.values(IDX.styles).filter(x=>x.status==='Broken').length,d=DISC&&DISC.n&&!DISC.none;
+ flow.innerHTML=`<div class="home"><h1>What does your customer need?</h1><div><div class="sug"><button type="button" data-do="wait">Customers waiting<span id="hw"></span></button><button type="button" data-do="health">What needs fixing<span>${n} ${n===1?'style':'styles'}</span></button><button type="button" data-do="ist">Pieces coming in<span id="hc"></span></button>${d?'<button type="button" data-do="eoss">On discount<span>EOSS</span></button>':''}</div><p class="fine" style="margin-top:12px">${IDX.ready===false?'<span class="warn">The stock report is not ready. Don’t trust these numbers yet.</span><br>':''}Test page. Stock: ${esc(String(IDX.status||'').replace(/^[^\w]+/,''))}</p></div></div>`;flow.scrollTop=0;counts();ist().then(counts,()=>{})}
 function counts(){if(!IST||!$('hw'))return;const u=urgent();$('hw').textContent=u.length?(u.length>1?u.length+' waiting':ago(u[0].openedMs)):'None';$('hw').className=u.length?'hot':'';$('hc').textContent=coming().length}
 window.addEventListener('ck-ist-live',()=>ist().then(counts,()=>{}));
 function askPin(m){flow.innerHTML=`<div class="home"><div><h1>Enter the store PIN.</h1>${m?`<p class="sub warn">${esc(m)}</p>`:''}<form id="pinf"><input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" aria-label="Store PIN"><button>Open</button></form><p class="fine" style="margin:14px 0">Test page for the new Stock Check. It reads your real stock and saves nothing.</p></div></div>`;$('f').hidden=true;$('f').style.display='none';$('pinf').onsubmit=async e=>{e.preventDefault();pin=$('pin').value.trim();if(!pin)return;e.target.querySelector('button').textContent='Opening';try{await sync();ls('sc_pin',pin);open()}catch(x){askPin(x.pin?x.message:'Couldn’t reach the stock sheet. Try again.')}}}
@@ -217,12 +229,12 @@ function face(){const t=!!inp.value.trim();act.innerHTML=t?SEND:SCAN;act.setAttr
 $('dl').insertAdjacentHTML('beforeend',P.map((p,i)=>`<button type="button" data-p="${i}">${p}<span>${['Our store','Other stores in the city','Telangana, AP and the south','Every CK store'][i]}</span></button>`).join('')+'<h2 style="margin-top:8px">Appearance</h2><div class="look">'+['System','Light','Dark'].map(x=>`<button type="button" data-l="${x.toLowerCase()}">${x}</button>`).join('')+'</div>');
 function look(l){if(l==='system')document.documentElement.removeAttribute('data-theme');else document.documentElement.dataset.theme=l;$('dl').querySelectorAll('[data-l]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.l===l)));ls('sc_look',l)}look(/^(light|dark)$/.test(ls('sc_look'))?ls('sc_look'):'system');
 $('place').onclick=()=>$('dl').showModal();$('new').onclick=()=>{if(IDX&&$('f').style.display!=='none')home()};inp.oninput=face;cam.querySelector('button').onclick=shut;
-$('dl').onclick=e=>{const m=e.target.closest('[data-l]');if(m)return look(m.dataset.l);const b=e.target.closest('[data-p]');if(b&&IDX){setPlace(+b.dataset.p);if(cur){const c=cur;say(P[place],()=>place?wide(c.it.style,c.z,place):item(c.it.style,c.z))}}if(b||e.target===$('dl'))$('dl').close()};
+$('dl').onclick=e=>{const m=e.target.closest('[data-l]');if(m)return look(m.dataset.l);const b=e.target.closest('[data-p]');if(b&&IDX){picked=+b.dataset.p;setPlace(picked);if(cur){const c=cur;say(P[place],()=>place?wide(c.it.style,c.z,place):item(c.it.style,c.z))}}if(b||e.target===$('dl'))$('dl').close()};
 $('f').onsubmit=e=>{e.preventDefault();if(!IDX)return;const s=inp.value.trim();if(!s)return scan();inp.value='';face();inp.blur();understand(s)};
 flow.onclick=e=>{const b=e.target.closest('[data-do]');if(!b)return;const v=b.dataset.v,c=cur,own1=b.closest('.a');switch(b.dataset.do){
- case 'wide':{const st=own1&&own1.querySelector('.nm b'),pz=own1&&own1.querySelector('[data-pan]');setPlace(place||1);return say('Who has it?',()=>wide(st?st.textContent:c.it.style,pz?pz.dataset.z:(c&&st&&c.it.style===st.textContent?c.z:''),place))}
- case 'size':{const st=own1.querySelector('.nm b').textContent;return say('Size '+v,()=>wide(st,v,place||1))}
- case 'place':{const st=own1.querySelector('.nm b').textContent;setPlace(+v);return say(P[+v],()=>wide(st,c.z,+v))}
+ case 'wide':{const st=own1&&own1.querySelector('.nm b'),pz=own1&&own1.querySelector('[data-pan]');setPlace(place||1);return say('Who has it?',()=>wide(st?st.textContent:c.it.style,pz&&JSON.parse(pz.dataset.out).length===1?JSON.parse(pz.dataset.out)[0]:'',place))}
+ case 'size':{const st=own1.querySelector('.nm b').textContent;return say(v?'Size '+v:'All sizes',()=>wide(st,v,place||1))}
+ case 'place':{const st=own1.querySelector('.nm b').textContent;setPlace(+v);return say(P[+v],()=>wide(st,c&&c.it.style===st?c.z:'',+v))}
  case 'ask':return say('Ask '+store(JSON.parse(v)[2]),()=>askMsg(v));
  case 'item':setPlace(0);return say(v,()=>item(v));case 'code':return understand(v,true);case 'away':return say(v,()=>away(v));
  case 'health':return say('What needs fixing?',health);case 'eoss':return say('What is on discount?',eoss);case 'ist':return say('What is moving between stores?',()=>transfers());case 'wait':return say('Who is waiting?',()=>transfers(true));
