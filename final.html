@@ -38,7 +38,7 @@ h1{font-weight:400;font-size:var(--t5);line-height:1.15;letter-spacing:-.028em;t
 .a>*{animation:in .4s var(--ease) both}.a>:nth-child(2){animation-delay:.05s}.a>:nth-child(3){animation-delay:.1s}.a>:nth-child(n+4){animation-delay:.15s}@keyframes in{from{opacity:0;transform:translateY(8px)}}
 .nm{color:var(--soft)}.nm b{color:var(--ink);font-weight:500}
 .pr{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 12px;margin-top:4px}.pr b{font-weight:400;font-size:var(--t6);line-height:1.12;letter-spacing:-.045em}.pr s{color:var(--soft)}
-.stt{display:flex;align-items:center;margin-top:18px;font-weight:500}.stt .dot{margin-right:9px}.stt+.say{margin-top:8px}
+.stt{display:flex;align-items:center;margin-top:18px;font-weight:500}.stt .dot{margin-right:9px}.stt+.say{margin-top:16px}
 .say{font-size:var(--t3);line-height:1.32;letter-spacing:-.012em;margin-top:20px;text-wrap:pretty}.sub{color:var(--soft);margin-top:4px}
 .ln{margin-top:18px}.bar{display:grid;height:52px;position:relative}.bar i{position:relative;height:52px;margin-right:-.2px;transform-origin:0 100%;animation:grow .7s .1s var(--ease) both}@keyframes grow{from{transform:scaleX(0)}}
 .bar svg{position:absolute;left:0;bottom:0;width:100%;height:100%;stroke-width:1;stroke-linecap:butt}.bar svg+svg{height:4px}.bar svg:first-child{opacity:.24;-webkit-mask-image:linear-gradient(to top,#000,transparent);mask-image:linear-gradient(to top,#000,transparent)}
@@ -85,7 +85,7 @@ dialog{border:0;padding:10px 22px calc(22px + env(safe-area-inset-bottom));backg
 /* size sets are one small line: whole, short at the end, broken in the middle, or one piece left */
 .mk{display:grid;height:4px;border-radius:2px;background:var(--line);overflow:hidden}.mk i{background:currentColor;transform-origin:0 50%;animation:grow .6s var(--ease) both}
 .hit>span>.mk{margin-top:9px}.hit .mk.own{width:var(--w);max-width:100%}.fxr{display:grid;grid-template-columns:44px 1fr;column-gap:14px;align-items:center}.fxr small{grid-column:2}.hit .fxr .mk{margin:0}
-.stt{flex-wrap:wrap;gap:0 10px}.stt span{color:var(--soft);font-weight:400}
+.stt{display:grid;grid-template-columns:44px 1fr;gap:0 14px;align-items:center}.stt .mk{height:5px;border-radius:3px}.stt>span:last-child{grid-column:2;color:var(--soft);font-weight:400}
 .home{position:relative}.home>*{position:relative}h1 button{font:inherit;letter-spacing:inherit;text-align:left;text-wrap:balance}h1 .ar{display:inline-block;margin-left:6px;color:var(--soft)}h1 .ar svg{width:.72em;height:.72em;vertical-align:-.04em}#hq .qt{margin:4px 0 -14px}
 /* the brand name, first screen only. HO's own logo file can replace the words inside #ck */
 #ck{margin-top:-18px;font-size:var(--t5);font-weight:500;letter-spacing:-.015em;line-height:1.2}@media (max-height:680px){#ck{margin-top:-4px;font-size:var(--t4)}}
@@ -158,10 +158,10 @@ const p1=(t,top)=>`<p class="say"${top?' style="margin-top:0"':''}>${t}</p>`,sub
 const mark=(v,c,real)=>{let h='',i=0;while(i<v.length){if(!(v[i]>0)){i++;continue}let j=i;while(j<v.length&&v[j]>0)j++;h+=`<i style="grid-column:${i+1}/${j+1};grid-row:1"></i>`;i=j}return `<span class="mk${real?' own':''}" style="color:${c};grid-template-columns:repeat(${v.length},minmax(0,1fr))${real?`;--w:${v.length*15}px`:''}" aria-hidden="true">${h}</span>`};
 const SHAPE=[[1,1,1,1,1,1,1,1],[1,1,1,1,1,1,0,0],[1,1,1,0,0,1,1,1],[1,0,0,0,0,0,0,0]];
 const mini=it=>{const z=sizes(it.style);return z.length>1&&STAT[it.status]!=null?mark(z.map(s=>s.q),HC[STAT[it.status]],1):''};
-/* after a scan the big line above is the picture, so here it is only the name and the reason */
+/* after a scan: the set's own symbol, its name and the reason */
 const stat=(it,sz)=>{const n=STAT[it.status];if(n==null||!sz.some(s=>s.q))return '';const out=sz.filter(s=>!s.q),main=out.filter(s=>s.core).map(s=>s.z),have=sz.filter(s=>s.q).map(s=>s.z);
  const why=n===0?'Every size is here':n===1?(out.length?'The main sizes are here':'Too few pieces'):n===2?(main.length&&main.length<out.length&&main.length<4?`Main size${main.length>1?'s':''} ${esc(and(main))} ${main.length>1?'are':'is'} missing`:main.length>1?'Main sizes are missing':'A main size is missing'):`Only ${esc(and(have))} left`;
- return `<p class="stt"><b style="font-weight:500${n===2?';color:var(--red)':''}">${['Full set','Potential set','Broken','Cut piece'][n]}</b><span>${why}</span></p>`};
+ return `<p class="stt">${mark(SHAPE[n],HC[n])}<b style="font-weight:500${n===2?';color:var(--red)':''}">${['Full set','Potential set','Broken','Cut piece'][n]}</b><span>${why}</span></p>`};
 const nm=it=>`<p class="nm"><b>${esc(it.style)}</b> ${esc([cap(it.desc),low(it.colour)].filter(Boolean).join(', '))}</p>`;
 function hit(it,right,set){const q=sizes(it.style).reduce((a,s)=>a+s.q,0);return `<button type="button" class="hit" data-do="item" data-v="${esc(it.style)}"><span><b>${esc(it.style)}</b><small>${esc([cap(it.desc),low(it.colour)].filter(Boolean).join(', '))}</small>${set?mini(it):''}</span><em>${right||pc(q)}</em></button>`}
 
