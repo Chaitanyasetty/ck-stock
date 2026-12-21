@@ -28,6 +28,7 @@
 <script>
 /*
  * CK Stock Check · LIVE SCAN page (hosted outside Apps Script so the camera can read barcodes live)
+ * v1.8 · 21 Dec 2026 · ANDROID FIX: IST, Porter, EOSS and the new look were missing on every reopen in Android Chrome
  * v1.6 · 19 Dec 2026 · FIREBASE ON for every phone by default (one phone off: ?fb=0)
  * v1.7 · 19 Dec 2026 · STORE PHOTOS: IST photos + Porter bills to the store account (PHOTO_URL)
  * v1.5 · 19 Dec 2026 · FIREBASE (fb.js) for IST + Porter, ON per phone with ?fb=1 (off: ?fb=0)
@@ -247,7 +248,8 @@ var API = 'https://script.google.com/macros/s/AKfycbxnplLqOkkOMAgtFl-e8nDNPk-ci0
     var cached = ls(PAGE_KEY);
     if (cached) {
       // wait until this small page has finished loading, otherwise the app would be added below it instead of replacing it
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { render(cached); }); else render(cached);
+      // v1.8: AFTER the load event, not inside DOMContentLoaded: Android Chrome cancelled fb.js/ist.js/theme.js there (no IST, Porter, EOSS)
+      if (document.readyState === 'complete') render(cached); else window.addEventListener('load', function () { setTimeout(function () { render(cached); }, 0); });
       fetchPage().then(function (h) { if (h && h !== cached) ls(PAGE_KEY, h); }, function () {});   // newest version is used on the next open
       return;
     }
