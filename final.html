@@ -8,11 +8,13 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Stock Check new">
 <link rel="apple-touch-icon" href="icon-192.png">
+<meta name="color-scheme" content="light dark">
 <title>Stock Check, new design (test)</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0c0d0e);--ink:light-dark(#111213,#f2f2f0);--soft:light-dark(#63676c,#a2a6ab);--fill:light-dark(#f2f2f1,#1c1e20);--line:light-dark(#e4e4e2,#2a2d30);--red:light-dark(#bf2a3d,#ff8792);--ease:cubic-bezier(.2,.8,.2,1)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root{color-scheme:light;--bg:#fff;--ink:#111213;--soft:#63676c;--fill:#f2f2f1;--line:#e4e4e2;--red:#bf2a3d;--ease:cubic-bezier(.2,.8,.2,1)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0c0d0e;--ink:#f2f2f0;--soft:#a2a6ab;--fill:#1c1e20;--line:#2a2d30;--red:#ff8792}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0c0d0e;--ink:#f2f2f0;--soft:#a2a6ab;--fill:#1c1e20;--line:#2a2d30;--red:#ff8792}
 *{box-sizing:border-box;margin:0;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;overflow:hidden}body{background:var(--bg);color:var(--ink);font:17px/1.45 Geist,-apple-system,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
 button,input{font:inherit;color:inherit;border:0;padding:0;background:none;touch-action:manipulation}button{cursor:pointer;transition:transform .15s,opacity .15s}button:active{transform:scale(.97);opacity:.8}:focus-visible{outline:2px solid #2f6fe4;outline-offset:2px}
@@ -87,7 +89,8 @@ let FB=null;function ist(){if(!FB)FB=new Promise((ok,no)=>{window.__ckLive={apps
 
 /* ---------- same rules as the live app */
 const STAT={'Full Set':0,'Potential Set':1,'Broken':2,'Cut Piece':3};
-function sizes(st){const it=IDX.styles[st.toUpperCase()]||{},cv=it.cr>0?IDX.curves[it.cr]:null,o=cv?cv.sizes.slice():[],q={};(IDX.by[it.style||st]||[]).forEach(s=>{if(!o.includes(s[1]))o.push(s[1]);q[s[1]]=(q[s[1]]||0)+(+s[4]||0)});return o.map(z=>({z,q:Math.max(0,q[z]||0),core:!!cv&&cv.core.includes(z)}))}
+const ZO=['XXXS','XXS','XS','S','M','L','XL','XXL','2XL','XXXL','3XL','4XL'],zcmp=(a,b)=>{const i=ZO.indexOf(String(a).toUpperCase()),j=ZO.indexOf(String(b).toUpperCase());return i>=0||j>=0?(i<0?99:i)-(j<0?99:j):String(a).localeCompare(String(b),undefined,{numeric:true})};
+function sizes(st){const it=IDX.styles[st.toUpperCase()]||{},cv=it.cr>0?IDX.curves[it.cr]:null,o=cv?cv.sizes.slice():[],q={};(IDX.by[it.style||st]||[]).forEach(s=>{if(!o.includes(s[1]))o.push(s[1]);q[s[1]]=(q[s[1]]||0)+(+s[4]||0)});if(!cv)o.sort(zcmp);return o.map(z=>({z,q:Math.max(0,q[z]||0),core:!!cv&&cv.core.includes(z)}))}
 function pct(it,bc){if(!DISC||DISC.none||!DISC.n)return null;const k=key(it.style),b=bc?String(bc).replace(/^0+/,''):'',mx=DISC.mixed||[];if(b&&DISC.b[b]!=null)return +DISC.b[b];if(DISC.s[k]!=null&&!mx.includes(k))return +DISC.s[k];const v=[...new Set((IDX.by[it.style]||[]).map(s=>DISC.b[s[2]]).filter(x=>x!=null))];if(v.length===1)return +v[0];return v.length>1||mx.includes(k)?-1:0}
 function store(n){let s=String(n||'').replace(/^CK[JUL]?[- ]?(FSS|FS|FCC|SIS|MBO)?[- ]*/i,'').replace(/-/g,' ').replace(/\b(HYD|HYDERABA|HYDERABAD)\b/gi,'').replace(/\s+/g,' ').trim();const f=/^CKJ/i.test(n)?' Jeans':/^CKU/i.test(n)?' Underwear':'';s=s.toLowerCase().replace(/\b\w/g,c=>c.toUpperCase()).replace(/\b(Gvk|Mkt|Dlf|Blr|Cc|Vk|Nsp|Wtp|Mc|Mbo|Gwt|Chd|Ahm)\b/g,m=>m.toUpperCase()).replace(/\bMal\b/,'Mall');return (s||n)+f}
 const pc=n=>n+(n===1?' piece':' pieces');
@@ -104,7 +107,7 @@ function hit(it,right){const q=sizes(it.style).reduce((a,s)=>a+s.q,0);return `<b
 function target(sz,scanned){const out=sz.filter(s=>!s.q);if(!out.length)return null;return (out.find(s=>s.z===scanned)||out.find(s=>s.core)||out[0]).z}
 function item(st,z,bc){const it=IDX.styles[String(st).toUpperCase()];if(!it)return p1('I couldn’t find that style.',1);
  const sz=sizes(it.style),tot=sz.reduce((a,s)=>a+s.q,0),out=sz.filter(s=>!s.q).map(s=>s.z),here=sz.filter(s=>s.q),d=pct(it,bc),off=d>0?d:0,m=+it.mrp||0,t=target(sz,z);
- cur={it,z:t||z||(sz[0]&&sz[0].z),col:COL[off]||'var(--ink)'};
+ cur={it,z:t||z||(sz[0]&&sz[0].z),col:COL[off]||'currentColor'};
  let h=nm(it)+(m?`<p class="pr"><b>${rs(m*(100-off)/100)}</b>${off?`<span>${off}% off <s>${rs(m)}</s></span>`:d===-1?'<span>Discount depends on size. Scan the tag.</span>':''}</p>`:'');
  if(sz.length)h+=`<div class="ln">${line(sz.map(s=>s.q),cur.col)}${labels(sz.map(s=>s.z),sz.map(s=>s.q))}</div>`;
  const w=out.length>3?out.length+' sizes':out.join(' and ').replace(/ and (?=.* and )/g,', '),is=out.length>1?' are':' is';
@@ -132,13 +135,13 @@ const day=d=>{if(!d)return 'the last upload';const x=new Date(d+'T12:00:00');ret
 /* the same product, a wider place: each part of the line is a store */
 async function wide(st,z,p){const it=IDX.styles[String(st).toUpperCase()]||(cur&&cur.it)||{style:st};p=p||1;const [r,o]=await Promise.all([pan(it.style),own().catch(()=>null)]);
  if(!r||!r.ok||r.off||r.none)return nm(it)+p1('Other stores’ stock isn’t available right now.');
- const k=(r.item&&r.item.k)||{},mine=IDX.styles[key(st)]||IDX.styles[String(st).toUpperCase()]?sizes(it.style):[],all=[...new Set([...mine.map(s=>s.z),...Object.keys(k)])];z=z&&all.includes(z)?z:(all.find(x=>(k[x]||[]).length)||all[0]);
+ const k=(r.item&&r.item.k)||{},mine=IDX.styles[key(st)]||IDX.styles[String(st).toUpperCase()]?sizes(it.style):[],all=[...new Set([...mine.map(s=>s.z),...Object.keys(k)])].sort(zcmp);z=z&&all.includes(z)?z:(all.find(x=>(k[x]||[]).length)||all[0]);
  const me=mine.find(s=>s.z===z),rows=(k[z]||[]).filter(x=>x[3]>0&&x[2]<=TIER[p]).sort((a,b)=>a[2]-b[2]||b[3]-a[3]),name=['','Hyderabad','South India','India'][p];
- cur=Object.assign(cur&&cur.it.style===it.style?cur:{it,col:COL[pct(it)]||'var(--ink)'},{z,p});
+ cur=Object.assign(cur&&cur.it.style===it.style?cur:{it,col:COL[pct(it)]||'currentColor'},{z,p});
  let h=nm(it)+`<p class="say" style="margin-top:8px">${rows.length?`${rows.length} other ${rows.length===1?'store':'stores'} in ${name} ${rows.length===1?'has':'have'} size ${esc(z)}.`:`No other store in ${name} has size ${esc(z)}.`}</p>`+sub(`We have ${me?me.q:0}. Stock of ${day(r.date)}.`);
  h+=`<div class="zs" role="group" aria-label="Size">${all.map(x=>`<button type="button" data-do="size" data-v="${esc(x)}" aria-pressed="${x===z}">${esc(x)}</button>`).join('')}</div>`;
  if(o&&o.stores){const q={};rows.forEach(x=>q[x[0]]=x[3]);const L=Object.keys(o.stores).filter(i=>i!==String(o.own)).map(i=>o.stores[i]).filter(s=>s&&s[4]<=TIER[p]).sort((a,b)=>a[4]-b[4]);if(L.length>1)h+=`<div class="ln many">${line(L.map(s=>q[s[1]]||0),cur.col)}</div>`+`<p class="fine" style="margin-top:8px">Each part of the line is one of ${L.length} stores. A break is a store without it.</p>`}
- if(rows.length)h+=`<div class="rows">${rows.slice(0,12).map(x=>`<button type="button" class="hit" data-do="ask" data-v="${esc(JSON.stringify([it.style,z,x[0],x[1],x[3]]))}"><span><b>${esc(store(x[0]))}</b><small>${esc(cap(x[1]))}</small></span><em>${pc(x[3])}</em></button>`).join('')}</div>`+(rows.length>12?`<p class="fine">And ${rows.length-12} more.</p>`:'');
+ if(rows.length)h+=`<div class="rows">${rows.slice(0,12).map(x=>`<button type="button" class="hit" data-do="ask" data-v="${esc(JSON.stringify([it.style,z,x[0],x[1],x[3]]))}"><span><b>${esc(store(x[0]))}</b>${p>1?`<small>${esc(cap(x[1]))}</small>`:''}</span><em>${pc(x[3])}</em></button>`).join('')}</div>`+(rows.length>12?`<p class="fine">And ${rows.length-12} more.</p>`:'');
  else if(p<3)h+=btn([[p===1?'Look in South India':'Look in all India','place',p+1]]);return h}
 function askMsg(v){const [st,z,n,town,q]=JSON.parse(v),it=IDX.styles[String(st).toUpperCase()]||{},m=`Hi team, this is CK Sarath City, Hyderabad. Do you have ${Array.isArray(z)?'these pieces':'this piece'} physically?\n${st}, ${[cap(it.desc),low(it.colour)].filter(Boolean).join(', ')}\n${[].concat(z).map(x=>`Size ${x}, 1 piece`).join('\n')}\nThank you.`;
  return p1(`Here’s the message for ${esc(store(n))}.`,1)+`<div class="msg">${esc(m)}</div>`+`<div class="go"><a href="https://wa.me/?text=${encodeURIComponent(m)}" target="_blank" rel="noopener">Open WhatsApp</a><button type="button" data-do="copy">Copy</button></div>`+sub('Nothing is saved from this test page. Record the IST in the live app.')}
@@ -162,7 +165,7 @@ function words(q){const w=low(q).replace(/[?.,!]/g,' ').split(/\s+/).filter(x=>x
  const L=[];for(const k in IDX.styles){const it=IDX.styles[k],g=String(it.gender||'').toUpperCase(),t=' '+[it.style,it.desc,it.colour,it.cat,it.sub].join(' ').toUpperCase()+' ';if(rest.every(x=>{const s=SYN.find(y=>y[0].test(x)),c=s?s[1]:[x.toUpperCase().replace(/([^S])S$/,'$1')];return c.some(v=>v[0]==='='?g===v.slice(1):(v==='SHIRT'?/[^-]SHIRT/.test(t.replace(/T-?SHIRT|SWEATSHIRT/g,'')):t.includes(v)))})){const sz=sizes(it.style),q2=z?(sz.find(s=>s.z.toUpperCase()===z)||{q:0}).q:sz.reduce((a,s)=>a+s.q,0);L.push([it,q2])}}
  L.sort((a,b)=>b[1]-a[1]);return {z,L}}
 function code(q){const k=key(q);if(/^\d+$/.test(k)&&!IDX.alias[k]){const n=k.replace(/^0+/,'')||'0',full=IDX.skus.filter(s=>String(s[2])===n);if(full.length)return {st:full[0][0],z:full[0][1],bc:full[0][2]};if(k.length<3)return null;const suf=k.length<=5?('00000'+k).slice(-5):k,seen={},m=IDX.skus.filter(s=>{const b='0000000000000'+s[2];return b.slice(-suf.length)===suf&&!seen[s[2]]&&(seen[s[2]]=1)});return m.length===1?{st:m[0][0],z:m[0][1],bc:m[0][2]}:m.length?{many:m}:{none:1}}return IDX.alias[k]?{st:IDX.alias[k]}:null}
-async function away(q){const r=await ask('panFind',q);if(!r||!r.ok||r.off||r.none)return p1('That isn’t in our stock.',1);if(r.item){const it=r.item,z=r.scannedSize;cur={it,z,col:'var(--ink)'};PAN[key(it.style)]={at:Date.now(),r};const rows=[];Object.keys(it.k).forEach(a=>{if(!z||a===z)it.k[a].forEach(x=>rows.push([a].concat(x)))});rows.sort((a,b)=>a[3]-b[3]||b[4]-a[4]);
+async function away(q){const r=await ask('panFind',q);if(!r||!r.ok||r.off||r.none)return p1('That isn’t in our stock.',1);if(r.item){const it=r.item,z=r.scannedSize;cur={it,z,col:'currentColor'};PAN[key(it.style)]={at:Date.now(),r};const rows=[];Object.keys(it.k).forEach(a=>{if(!z||a===z)it.k[a].forEach(x=>rows.push([a].concat(x)))});rows.sort((a,b)=>a[3]-b[3]||b[4]-a[4]);
   return nm(it)+p1('We don’t have this style. Other stores do.')+`<div class="rows">${rows.slice(0,8).map(x=>`<div class="row"><b>${esc(store(x[1]))}</b><span>Size ${esc(x[0])}, ${pc(x[4])}</span></div>`).join('')}</div>`+sub(`Stock of ${day(r.date)}.`)}
  if(r.matches&&r.matches.length)return p1('Which one is it?',1)+`<div class="rows">${r.matches.map(m=>`<button type="button" class="hit" data-do="away" data-v="${esc(m.barcode)}"><span><b>${esc(m.style)}</b><small>${esc(m.barcode)}</small></span><em>Size ${esc(m.size)}</em></button>`).join('')}</div>`;return p1('That isn’t in our stock, or in any other CK store.',1)+sub('Check the digits and try again.')}
 function understand(s,scanned){const q=s.trim(),t=low(q),p=/south|region/.test(t)?2:/\bindia\b|pan.?india/.test(t)?3:/hyderabad|nearby|other stores?/.test(t)?1:0,c=code(q);
@@ -212,7 +215,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){if(C.on)sh
 /* ---------- taps */
 function face(){const t=!!inp.value.trim();act.innerHTML=t?SEND:SCAN;act.setAttribute('aria-label',t?'Send':'Scan a tag')}
 $('dl').insertAdjacentHTML('beforeend',P.map((p,i)=>`<button type="button" data-p="${i}">${p}<span>${['Our store','Other stores in the city','Telangana, AP and the south','Every CK store'][i]}</span></button>`).join('')+'<h2 style="margin-top:8px">Appearance</h2><div class="look">'+['System','Light','Dark'].map(x=>`<button type="button" data-l="${x.toLowerCase()}">${x}</button>`).join('')+'</div>');
-function look(l){document.documentElement.style.colorScheme=l==='system'?'':l;$('dl').querySelectorAll('[data-l]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.l===l)));ls('sc_look',l)}look(/^(light|dark)$/.test(ls('sc_look'))?ls('sc_look'):'system');
+function look(l){if(l==='system')document.documentElement.removeAttribute('data-theme');else document.documentElement.dataset.theme=l;$('dl').querySelectorAll('[data-l]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.l===l)));ls('sc_look',l)}look(/^(light|dark)$/.test(ls('sc_look'))?ls('sc_look'):'system');
 $('place').onclick=()=>$('dl').showModal();$('new').onclick=()=>{if(IDX&&$('f').style.display!=='none')home()};inp.oninput=face;cam.querySelector('button').onclick=shut;
 $('dl').onclick=e=>{const m=e.target.closest('[data-l]');if(m)return look(m.dataset.l);const b=e.target.closest('[data-p]');if(b&&IDX){setPlace(+b.dataset.p);if(cur){const c=cur;say(P[place],()=>place?wide(c.it.style,c.z,place):item(c.it.style,c.z))}}if(b||e.target===$('dl'))$('dl').close()};
 $('f').onsubmit=e=>{e.preventDefault();if(!IDX)return;const s=inp.value.trim();if(!s)return scan();inp.value='';face();inp.blur();understand(s)};
