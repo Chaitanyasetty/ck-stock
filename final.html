@@ -107,7 +107,7 @@ dialog{border:0;padding:10px 22px calc(22px + env(safe-area-inset-bottom));backg
 .w{display:inline-block;animation:in .5s calc(var(--i)*48ms) var(--ease) both}.sug button{animation:in .45s calc(.14s + var(--i,0)*.05s) var(--ease) both}.still .sug button,.still #ck,.still #hq:not(.fresh) .w{animation:none}#ck{animation:in .6s var(--ease)}.come .a>*{animation-delay:.2s}
 .r svg{animation:pop .3s cubic-bezier(.3,1.5,.5,1)}@keyframes pop{from{transform:scale(.55);opacity:0}}
 .win .bar::after{content:"";position:absolute;left:0;bottom:0;height:4px;width:34%;background:linear-gradient(90deg,transparent,var(--bg),transparent);transform:translateX(-110%);animation:pass .9s .35s cubic-bezier(.45,.05,.3,1) both}@keyframes pass{to{transform:translateX(310%)}}.win .bar{overflow:hidden}
-#hp{position:fixed;left:-99px;top:0;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+#hp{display:none}:where(.hz){position:relative}.hl{position:absolute;inset:0;z-index:2;border-radius:inherit;cursor:pointer}button[disabled] .hl{display:none}
 @media (prefers-reduced-motion:reduce){.leg.s1>i::after{transform:translateX(95%)}.win .bar::after{display:none}}
 </style>
 </head>
@@ -115,18 +115,18 @@ dialog{border:0;padding:10px 22px calc(22px + env(safe-area-inset-bottom));backg
 <main id="app">
   <header><button id="place" aria-haspopup="dialog"><span id="pn">Sarath City</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></button><button id="mode"></button><button id="new" aria-label="Home"><svg class="hm" viewBox="0 0 256 256" aria-hidden="true"><path d="M219.31,108.68l-80-80a16,16,0,0,0-22.62,0l-80,80A15.87,15.87,0,0,0,32,120v96a8,8,0,0,0,8,8h64a8,8,0,0,0,8-8V160h32v56a8,8,0,0,0,8,8h64a8,8,0,0,0,8-8V120A15.87,15.87,0,0,0,219.31,108.68ZM208,208H160V152a8,8,0,0,0-8-8H104a8,8,0,0,0-8,8v56H48V120l80-80,80,80Z"/></svg></button></header>
   <div id="flow"></div>
-  <form id="f"><input id="in" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="Scan or ask" aria-label="Scan or ask"><button class="r" id="act" aria-label="Scan a tag"></button></form>
+  <form id="f"><input id="in" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="Scan or ask" aria-label="Scan or ask"><button type="button" class="r" id="act" aria-label="Scan a tag"></button></form>
   <div id="cam" aria-hidden="true"><video playsinline muted></video><u></u><p></p><button type="button" aria-label="Close camera">×</button></div>
   <dialog id="dl" aria-label="Where to look and settings"></dialog>
   <dialog id="pv" aria-label="Photo"></dialog>
-  <label id="hp" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label>
+  <label id="hp" aria-hidden="true"><input id="hs" type="checkbox" switch tabindex="-1"></label>
   <input id="shot" type="file" accept="image/*" capture="environment" hidden>
   <input id="doc" type="file" accept="image/*,application/pdf" hidden>
 </main>
 <script>
 {
 'use strict';
-/* CK Stock Check, FINAL DESIGN (test page) v1.1, 22 Dec 2026
+/* CK Stock Check, FINAL DESIGN (test page) v1.2, 22 Dec 2026
  * One box: scan or ask. Answers on one continuous page.
  * Uses the same doors as the live app: sync, discList, panLookup, panFind, panOwnList (Apps Script) and istList (Firebase, via fb.js).
  * Transfers and Porter save through fb.js: Practice stays on this phone (practice.js), Real is the team's list. The live app (index.html) does not load this file. Undo: delete final.html. */
@@ -142,16 +142,23 @@ const COL={20:'#e3b900',30:'#1f9de2',40:'#9a6ee0'},P=['Sarath City','Hyderabad',
 let pin=ls('sc_pin')||ls('ck_stock_pin'),IDX=null,DISC=null,OWN=null,OWNP=null,PAN={},IST=null,place=0,cur=null,seq=0,checked=0,picked=0;
 
 /* ---------- the feel: sound, touch and movement. All of it is extra: if a phone can't do one, nothing else changes, and nothing waits for it */
-let WON=null,BEAM=null,FROM=null,AX=null,OUT=null;const SND=()=>ls('sc_sound')!=='off';
-function fxWake(){if(!SND())return;try{if(!AX){const A=window.AudioContext||window.webkitAudioContext;if(!A)return;try{navigator.audioSession&&(navigator.audioSession.type='ambient')}catch(e){}AX=new A();OUT=AX.createGain();OUT.gain.value=2.2;OUT.connect(AX.destination)}if(AX.state!=='running')AX.resume().catch(()=>{})}catch(e){AX=null}}
-/* one soft note: a round tone with a short wooden start */
-function fxNote(f,at,g,len){const t=AX.currentTime+.012+at/1000;[[f,g,len||.42],[f*3.01,g*.22,.07]].forEach(([q,v,d])=>{const o=AX.createOscillator(),a=AX.createGain();o.frequency.value=q;a.gain.setValueAtTime(.0001,t);a.gain.exponentialRampToValueAtTime(v,t+.006);a.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(a).connect(OUT);o.start(t);o.stop(t+d+.03)})}
+let WON=null,BEAM=null,FROM=null,AX=null,OUT=null,DRY=null,NOISE=null;const SND=()=>ls('sc_sound')!=='off';
+function fxWake(){if(!SND())return;try{if(!AX){const A=window.AudioContext||window.webkitAudioContext;if(!A)return;try{navigator.audioSession&&(navigator.audioSession.type='ambient')}catch(e){}AX=new A();OUT=AX.createGain();OUT.gain.value=2.2;OUT.connect(AX.destination);DRY=AX.createGain();DRY.gain.value=2.2;DRY.connect(AX.destination);const R=AX.createConvolver(),W=AX.createGain(),n=Math.round(AX.sampleRate*.4),B=AX.createBuffer(2,n,AX.sampleRate);for(let c=0;c<2;c++){const d=B.getChannelData(c);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3)}R.buffer=B;W.gain.value=.16;OUT.connect(R).connect(W).connect(AX.destination)}if(AX.state!=='running')AX.resume().catch(()=>{})}catch(e){AX=null}}
+/* one clean glass note: a pure tone, a quiet overtone and a very short strike */
+function fxNote(f,at,g,len){const t=AX.currentTime+.012+at/1000;if(!f)return fxTick(t,g,len);[[f,g,len||.42],[f*2,g*.16,(len||.42)*.45],[f*4,g*.09,.06]].forEach(([q,v,d])=>{const o=AX.createOscillator(),a=AX.createGain();o.frequency.value=q;a.gain.setValueAtTime(.0001,t);a.gain.exponentialRampToValueAtTime(v,t+.004);a.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(a).connect(OUT);o.start(t);o.stop(t+d+.03)})}
+/* one dry tick, like a key: 14 thousandths of a second of soft noise. No note, so it never tires the ear */
+function fxTick(t,g,hz){if(!NOISE){NOISE=AX.createBuffer(1,900,AX.sampleRate);const d=NOISE.getChannelData(0);for(let i=0;i<900;i++)d[i]=(Math.random()*2-1)*Math.exp(-i/130)}const n=AX.createBufferSource(),b=AX.createBiquadFilter(),a=AX.createGain();n.buffer=NOISE;b.type='bandpass';b.frequency.value=hz;b.Q.value=1.6;a.gain.value=g;n.connect(b).connect(a).connect(DRY);n.start(t)}
 function fxPlay(L){if(!SND()||!AX)return;const go=()=>{try{L.forEach(n=>fxNote(...n))}catch(e){}},t=Date.now();if(AX.state==='running')go();else AX.resume().then(()=>{if(Date.now()-t<300)go()},()=>{})}
-function fxBuzz(p){try{if(navigator.vibrate)navigator.vibrate(p);else if(p&&!reduce&&/iPhone/.test(navigator.userAgent))$('hp').click()}catch(e){}}
+const IPH=/iPhone/.test(navigator.userAgent)&&!navigator.vibrate;
+function fxBuzz(p){try{if(navigator.vibrate)navigator.vibrate(p);else if(p&&IPH)$('hp').click()}catch(e){}}
+/* iPhone gives its tick only when a finger lands on one of Apple's own switches (iOS 26.5 on). So each button carries a clear label of one hidden switch: the button works as before, and the switch gives the tick */
+if(IPH&&'switch'in HTMLInputElement.prototype){const put=()=>document.querySelectorAll('button:not([type=submit]):not(#pinf button)').forEach(b=>{const l=b.lastElementChild;if(l&&l.className==='hl')return;const n=document.createElement('label');n.className='hl';n.htmlFor='hs';n.setAttribute('aria-hidden','true');b.classList.add('hz');b.append(n)});new MutationObserver(put).observe($('app'),{childList:true,subtree:true});put();
+ /* the tick first, then the button: many buttons redraw the page, and the label would be gone before the switch heard it */
+ let due=null;const go=()=>{const b=due;due=null;if(b)b.click()};window.addEventListener('click',e=>{const l=e.isTrusted&&e.target;if(!l||l.className!=='hl')return;e.stopImmediatePropagation();due=l.parentNode;setTimeout(go,0)},true);$('hs').addEventListener('click',go)}
 /* the size set as a tune: one note for each size, silence where a size is missing. A full set ends on the home note */
 const SCALE=[523.25,587.33,659.25,783.99,880,1046.5,1174.66,1318.51,1567.98,1760,2093];
 function fxTune(v,d0){const n=v.length,st=stp(n),top=n<=6?5:10,L=[],B=[];v.forEach((q,i)=>{if(q)L.push([SCALE[Math.max(0,n>11?Math.round(i*10/(n-1)):top-(n-1-i))],d0+i*st,i===n-1?.11:.075,i===n-1?.7:.34])});fxPlay(L);let gap=d0;v.forEach(q=>{if(q){B.push(gap,9);gap=st-9}else gap+=st});if(navigator.vibrate&&B.length)fxBuzz([12,...B])}
-function fxSay(k){fxPlay({read:[[1567.98,0,.05,.09]],saved:[[783.99,0,.08,.3],[1046.5,85,.1,.5]],closed:[[783.99,0,.08,.4],[1046.5,90,.09,.5],[1318.51,180,.11,.9]],hold:[[440,0,.09,.22],[440,130,.09,.3]]}[k]);fxBuzz({read:12,saved:[10,60,14],closed:[10,60,10,60,22],hold:[24,70,24]}[k])}
+function fxSay(k){fxPlay({read:[[0,0,.3,2600]],saved:[[783.99,0,.08,.3],[1046.5,85,.1,.5]],closed:[[783.99,0,.08,.4],[1046.5,90,.09,.5],[1318.51,180,.11,.9]],hold:[[440,0,.09,.22],[440,130,.09,.3]]}[k]);fxBuzz({read:12,saved:[10,60,14],closed:[10,60,10,60,22],hold:[24,70,24]}[k])}
 const move=(e,k,o)=>{if(reduce||!e||!e.animate)return null;try{return e.animate(k,Object.assign({easing:'cubic-bezier(.32,.72,0,1)'},o))}catch(x){return null}};
 /* the scanner's light leaves the camera and writes the size line */
 function beamUp(){if(reduce||!cam.classList.contains('live'))return;const u=cam.querySelector('u').getBoundingClientRect(),e=document.createElement('div');e.id='beam';if(BEAM)BEAM.e.remove();const at=(x,y,w)=>`translate(${x}px,${y}px) scaleX(${w/100})`;e.style.transform=at(u.left,u.top,u.width);document.body.append(e);const b=BEAM={e,at,x:u.left,y:u.top,w:u.width};setTimeout(()=>{if(BEAM===b)beamOff()},700)}
@@ -167,11 +174,11 @@ function glide(root,sel,fn){const id=e=>e.dataset.id||(e.firstElementChild&&e.fi
 /* a new number arrives, it doesn't blink */
 const setT=(e,t)=>{if(e.textContent===t)return;const was=e.textContent;e.textContent=t;if(was)move(e,[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:300})};
 document.addEventListener('touchstart',()=>{},{passive:true});/* iPhone shows a press only when the page listens for touches */
-/* every tap has its own quiet note, from the same scale as the sizes. Scan, saved and closed stay louder than these */
-const TAP={page:[[523.25,0,.034,.13]],open:[[659.25,0,.034,.13]],close:[[523.25,0,.028,.1]],pick:[[1046.5,0,.022,.05]],press:[[587.33,0,.028,.08]],scan:[[523.25,0,.03,.1],[783.99,55,.034,.16]],home:[[783.99,0,.028,.12],[523.25,65,.036,.26]]};
-function fxTap(t){if(ls('sc_sound'))return;const b=t.closest&&t.closest('button,summary,a');if(!b||b.disabled||b.dataset.s!=null)return;const x=b.getAttribute('aria-expanded');let k='press';
+/* touch comes first: taps are silent unless Sound is All, and then each is one dry tick, a little higher or lower */
+const TAP={page:[[0,0,.2,1900]],open:[[0,0,.18,2500]],close:[[0,0,.18,1500]],pick:[[0,0,.16,3000]],press:[[0,0,.2,2100]],scan:[[0,0,.2,1900],[0,60,.18,2700]],home:[[0,0,.2,1500]]};
+function fxTap(t){if(ls('sc_sound')!=='all')return;const b=t.closest&&t.closest('button,summary,a');if(!b||b.disabled||b.dataset.s!=null)return;const x=b.getAttribute('aria-expanded');let k='press';
  if(b.id==='act'){if(inp.value.trim())return;k=C.on?'close':'scan'}else if(b.closest('#cam'))k='close';else if(b.id==='new')k='home';else if(x)k=x==='true'?'close':'open';else if(b.tagName==='SUMMARY')k=b.parentNode.open?'close':'open';else if(b.hasAttribute('aria-pressed'))k='pick';else if(b.closest('.sug,h1')||b.matches('.hit,.pk,.bk,#place,#mode'))k='page';fxPlay(TAP[k])}
-document.addEventListener('click',e=>{fxWake();fxTap(e.target);const b=e.target.closest&&e.target.closest('[aria-pressed],[aria-expanded],#act,.go button,summary');if(b&&!b.disabled)fxBuzz(6)},true);
+document.addEventListener('click',e=>{fxWake();fxTap(e.target);if(!IPH){const b=e.target.closest&&e.target.closest('button,summary,.go a');if(b&&!b.disabled)fxBuzz(10)}},true);
 
 /* ---------- the doors (the sheet is only read) */
 async function call1(fn,args){if(!OK_FN[fn])throw new Error('This page can’t do that');const c=new AbortController(),t=setTimeout(()=>c.abort(),45000);try{const r=await fetch(API,{method:'POST',body:JSON.stringify({fn,args:args||[]}),headers:{'Content-Type':'text/plain;charset=utf-8'},redirect:'follow',signal:c.signal});if(!r.ok)throw new Error('Server '+r.status);const j=await r.json();if(!j||!j.ok)throw new Error((j&&j.error)||'No answer');return j}finally{clearTimeout(t)}}
@@ -757,7 +764,7 @@ function face(){const t=!!inp.value.trim();const k=t?'1':'0';if(act.dataset.k!==
 const pk=(a,on,t,s)=>`<button type="button" class="pk" ${a} aria-pressed="${on}"><span>${t}${s?`<small>${s}</small>`:''}</span>${IC.t}</button>`,seg=(k,o,on)=>`<div class="look" role="group"><i style="--n:${o.length};--k:${Math.max(0,o.findIndex(x=>x[0]===on))}"></i>${o.map(x=>`<button type="button" data-${k}="${x[0]}" aria-pressed="${x[0]===on}">${x[1]}</button>`).join('')}</div>`;let FACE='place';
 function sheet(f){if(typeof f==='string')FACE=f;const S=(SET&&SET.staff)||[],d=$('dl'),was=[...d.querySelectorAll('.look>i')].map(e=>getComputedStyle(e).transform);
  d.innerHTML=FACE==='place'?'<h2>Where to look</h2>'+P.map((p,i)=>pk(`data-p="${i}"`,i===place,p,['Our store','Other stores in the city','Telangana, AP and the south','Every CK store'][i])).join('')+`<button type="button" class="pk" data-g="set"><span>Settings<small>${esc([me(),REAL?'':'Practice'].filter(Boolean).join(', ')||'Your name, appearance and text size')}</small></span>${IC.n}</button>`
- :`<button type="button" class="bk" data-g="place">${IC.b}Where to look</button><h2>Settings</h2><h3 style="padding-top:4px">Appearance</h3>${seg('l',[['system','System'],['light','Light'],['dark','Dark']],ls('sc_look')||'system')}<h3>Text size</h3>${seg('t',[['','Phone'],['s','Small'],['m','Standard'],['l','Large']],ls('sc_text'))}<p class="fine" style="margin-top:8px">Phone follows the text size set on this phone.</p><h3>Sound</h3>${seg('s',[['','All'],['main','Less'],['off','Off']],ls('sc_sound'))}<p class="fine" style="margin-top:8px">After a scan, each size plays a note. A missing size is silent. Less keeps only scans, saves and warnings.</p><h3>Your name</h3><div class="ch">${S.map(x=>`<button type="button" data-n="${esc(x)}" aria-pressed="${x===me()}">${esc(x)}</button>`).join('')||'<p class="fine">Loading the names.</p>'}</div><h3>Transfers</h3>${seg('m',[['','Practice'],['real','Real']],REAL?'real':'')}<p class="fine" style="margin-top:8px">Practice stays on this phone. Real saves to the team’s list.</p>`;
+ :`<button type="button" class="bk" data-g="place">${IC.b}Where to look</button><h2>Settings</h2><h3 style="padding-top:4px">Appearance</h3>${seg('l',[['system','System'],['light','Light'],['dark','Dark']],ls('sc_look')||'system')}<h3>Text size</h3>${seg('t',[['','Phone'],['s','Small'],['m','Standard'],['l','Large']],ls('sc_text'))}<p class="fine" style="margin-top:8px">Phone follows the text size set on this phone.</p><h3>Sound</h3>${seg('s',[['all','All'],['','Less'],['off','Off']],ls('sc_sound')==='main'?'':ls('sc_sound'))}<p class="fine" style="margin-top:8px">After a scan, each size plays a note. A missing size is silent. Less keeps only scans, saves and warnings. All adds a small tick to every tap.</p><h3>Your name</h3><div class="ch">${S.map(x=>`<button type="button" data-n="${esc(x)}" aria-pressed="${x===me()}">${esc(x)}</button>`).join('')||'<p class="fine">Loading the names.</p>'}</div><h3>Transfers</h3>${seg('m',[['','Practice'],['real','Real']],REAL?'real':'')}<p class="fine" style="margin-top:8px">Practice stays on this phone. Real saves to the team’s list.</p>`;
  if(FACE==='set'&&!S.length&&IDX)ist().then(()=>SET.staff.length&&d.open&&sheet(),()=>{});if(!d.open)d.showModal();else d.querySelectorAll('.look>i').forEach((e,i)=>{if(was[i]&&was[i]!==getComputedStyle(e).transform)move(e,[{transform:was[i]},{transform:getComputedStyle(e).transform}],{duration:320})})}
 $('mode').textContent=REAL?'':'Practice';$('mode').hidden=REAL;
 $('place').onclick=()=>sheet('place');$('mode').onclick=()=>sheet('set');$('new').onclick=()=>{if(C.on)shut();if(IDX&&$('f').style.display!=='none')home()};inp.oninput=face;cam.querySelector('button').onclick=shut;
@@ -770,6 +777,7 @@ $('dl').onclick=e=>{const d=$('dl'),q=k=>e.target.closest('[data-'+k+']');if(e.t
  d.addEventListener('touchstart',e=>{on=d.scrollTop<=0&&e.touches.length===1?1:0;y0=e.touches[0].clientY;t0=Date.now();dy=0},{passive:true});
  d.addEventListener('touchmove',e=>{if(!on)return;const v=e.touches[0].clientY-y0;if(on===1){if(v<-3){on=0;return}if(v<6)return;on=2;y0+=6}dy=Math.max(0,e.touches[0].clientY-y0);e.preventDefault();d.style.transform=`translateY(${dy}px)`},{passive:false});
  const up=()=>{if(on!==2){on=0;return}on=0;if(dy>110||(dy>24&&dy/(Date.now()-t0)>.5))return d.close();const v=dy;dy=0;d.style.transform='';move(d,[{transform:`translateY(${v}px)`},{transform:'none'}],{duration:320})};d.addEventListener('touchend',up);d.addEventListener('touchcancel',up)}
+act.onclick=()=>$('f').onsubmit({preventDefault(){}});
 $('f').onsubmit=e=>{e.preventDefault();if(!IDX)return;const s=inp.value.trim(),k=C.on?TAKE:null;if(!s){if(C.on)return shut();TAKE=null;return scan()}if(C.on)shut();TAKE=null;const o=inp.getBoundingClientRect();FROM={x:o.left,y:o.top+12,h:22,at:Date.now()};inp.value='';face();inp.blur();if(k&&/^\d{3,14}$/.test(s))return took(k,s,1);understand(s)};
 flow.onclick=e=>{const b=e.target.closest('[data-do]');if(!b)return;FROM=b.closest('.sug')?fromText(b.firstChild):null;const v=b.dataset.v,c=cur,own1=b.closest('.a');if(istTap(b.dataset.do,v,b))return;switch(b.dataset.do){
  case 'wide':{const st=own1&&own1.querySelector('.nm b'),pz=own1&&own1.querySelector('[data-pan]');setPlace(place||1);return say('Other stores',()=>wide(st?st.textContent:c.it.style,pz&&JSON.parse(pz.dataset.out).length===1?JSON.parse(pz.dataset.out)[0]:'',place))}
