@@ -124,6 +124,8 @@ svg.ic{fill:currentColor;stroke:none;flex:none}
 .pk{justify-content:flex-start}.pk>span{flex:1}.pk>svg:first-child{width:24px;height:24px;color:var(--ink)}
 dialog h3{display:flex;align-items:center;gap:10px}dialog h3 svg{width:20px;height:20px;color:var(--soft)}.bk+h2+h3{padding-top:4px}
 #cam button{display:grid;place-items:center}#cam button svg{width:22px;height:22px}
+/* v1.7 transfers: the progress lines are the only lines, space keeps two transfers apart */
+.tw,.tw:last-child{border:0}.tw+.tw{margin-top:16px}.sec:has(+div>.tw){padding-bottom:0}.dt[data-done]{border-top:0;margin-top:24px}
 </style>
 </head>
 <body>
@@ -141,7 +143,7 @@ dialog h3{display:flex;align-items:center;gap:10px}dialog h3 svg{width:20px;heig
 <script>
 {
 'use strict';
-/* CK Stock Check, FINAL DESIGN (test page) v1.6, 22 Dec 2026
+/* CK Stock Check, FINAL DESIGN (test page) v1.7, 22 Dec 2026
  * One box: scan or ask. Answers on one continuous page.
  * Uses the same doors as the live app: sync, discList, panLookup, panFind, panOwnList (Apps Script) and istList (Firebase, via fb.js).
  * Transfers and Porter save through fb.js: Practice stays on this phone (practice.js), Real is the team's list. The live app (index.html) does not load this file. Undo: delete final.html. */
