@@ -543,7 +543,9 @@ function vmTap(d,v,b){const box=b.closest('.dp'),re=k=>{box.dataset.k=k;const h=
  return 0}
 
 /* ---------- health by status and category, what nearby stores would fix, and one request for each store */
-const catOf=it=>{const g=String(it.gender||'').toUpperCase(),c=String(it.cat||'').toUpperCase(),s=String(it.sub||'').toUpperCase();return c==='KNIT TOP'&&s?[g,g==='WOMEN'&&s==='SWEATSHIRT'?'T-SHIRT':s]:[g,c]};
+const catOf=it=>{const g=String(it.gender||'').toUpperCase(),c=String(it.cat||'').toUpperCase(),s=String(it.sub||'').toUpperCase();return c==='KNIT TOP'&&s?[g,g==='WOMEN'&&s==='SWEATSHIRT'?'T-SHIRT':g==='MEN'&&s==='T-SHIRT'&&isPolo(it)?'POLO':s]:[g,c]};
+/* HO tags a few polos as T-shirt. Its own description says POLO or TEE, so the description decides */
+const isPolo=it=>/\bPOLO\b/i.test(it.desc||'')&&!/\bTEES?\b/i.test(it.desc||'');
 function away1(it,tier){const o=OWN&&OWN.data&&OWN.data[key(it.style)],a={};if(o)for(const z in o.k)a[z]=o.k[z].filter(r=>String(r[0])!==String(OWN.own)).map(r=>{const s=OWN.stores[r[0]];return {n:s[1],town:s[2],t:s[4],q:r[1]}}).filter(r=>r.q>0&&r.t<=tier).sort((x,y)=>x.t-y.t||y.q-x.q);return a}
 function after(it,a){const cv=it.cr>0?IDX.curves[it.cr]:null,R=OWN&&OWN.rules;if(!cv||!R)return it.status;const u={};sizes(it.style).forEach(s=>u[s.z]=s.q);cv.sizes.forEach(z=>{if(u[z]>0)return;const n=(a[z]||[]).reduce((x,r)=>x+r.q,0);if(n)u[z]=Math.min(R.reqmin||2,n)});
  const tot=Object.values(u).reduce((x,y)=>x+y,0),di=cv.sizes.filter(z=>u[z]>0).length;if(tot<=0)return it.status;if(di===cv.sizes.length&&tot>=((R.catmin||{})[catOf(it).join('|')]||R.fsdef||5))return 'Full Set';if(di<=R.cut)return 'Cut Piece';return cv.core.every(z=>u[z]>0)?'Potential Set':'Broken'}
@@ -571,7 +573,7 @@ function holdNote(st){if(!IST)return '';const e=evened(),L={};IST.forEach(t=>{if
   const x=w?`${p.size} is coming from ${t.store} for ${who}.`:p.dir==='IN'?t.status==='OPEN'?`${p.size} came from ${t.store} for ${who}. Keep it aside.`:`${p.size} came from ${t.store}. The stock report may not show it yet.`:`${p.size} went to ${t.store}. The stock report still counts it.`;L[x]=(L[x]||0)+1})});
  return Object.keys(L).map(x=>`<p class="sub hold">${esc(L[x]>1?L[x]+' of '+x:x)}</p>`).join('')}
 function gotFrom(s,it,zs){const e=evened();let r=null;(IST||[]).forEach(t=>{if(t.status!=='CANCELLED'&&nk(t.store)===nk(s))ins(t).forEach(p=>{if(p.state==='DONE'&&key(p.style)===key(it.style)&&zs.includes(p.size)&&tnow()-p.at<2592e5&&!counted(p)&&!e.has(p))r=p})});return r}
-function details(it,bc){const S=(IDX.by[it.style]||[]),hold=S.reduce((a,s)=>a+Math.max(0,(+s[5]||0)-(+s[4]||0)),0),r=[['Barcode',bc||''],['Category',[cap(it.gender),...(low(it.cat)==='knit top'&&it.sub?[low(it.sub)==='t-shirt'?'T-shirt':low(it.sub)]:[low(it.cat),low(it.sub)])].filter(Boolean).join(', ')],['Season',[it.season,it.cls==='NSM'?'new season':it.cls?'old season':''].filter(Boolean).join(', ')],['MRP',+it.mrp?rs(it.mrp):''],['Main sizes missing',it.misscore||'None'],['Sold this month',pc(+it.sold||0)],['On hold, not counted',hold?pc(hold):'']];
+function details(it,bc){const S=(IDX.by[it.style]||[]),hold=S.reduce((a,s)=>a+Math.max(0,(+s[5]||0)-(+s[4]||0)),0),r=[['Barcode',bc||''],['Category',[cap(it.gender),...(low(it.cat)==='knit top'&&it.sub?[low(it.sub)==='t-shirt'?kindOf(it):low(it.sub)]:[low(it.cat),low(it.sub)])].filter(Boolean).join(', ')],['Season',[it.season,it.cls==='NSM'?'new season':it.cls?'old season':''].filter(Boolean).join(', ')],['MRP',+it.mrp?rs(it.mrp):''],['Main sizes missing',it.misscore||'None'],['Sold this month',pc(+it.sold||0)],['On hold, not counted',hold?pc(hold):'']];
  return `<details class="dt"><summary>Details${IC.d}</summary>${r.filter(x=>x[1]).map(x=>`<div class="row"><b>${x[0]}</b><span>${esc(x[1])}</span></div>`).join('')}</details>`}
 
 /* ---------- the transfers page */

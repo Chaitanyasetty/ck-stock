@@ -1033,4 +1033,4 @@
 (function () { if (document.getElementById('reopenJs')) return; var s = document.createElement('script'); s.id = 'reopenJs'; s.src = 'reopen.js?v=2'; document.body.appendChild(s); })();
 
 /* EOSS DISCOUNT LOADER · 18 Dec 2026 · loads disc.js (discount line on every scan + EOSS sticker list). Delete these 2 lines to undo. */
-(function () { if (document.getElementById('discJs')) return; var s = document.createElement('script'); s.id = 'discJs'; s.src = 'disc.js?v=3'; document.body.appendChild(s); })();
+(function () { if (document.getElementById('discJs')) return; var s = document.createElement('script'); s.id = 'discJs'; s.src = 'disc.js?v=4'; document.body.appendChild(s); })();

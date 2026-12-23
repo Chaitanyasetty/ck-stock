@@ -1,5 +1,6 @@
 /*
- * CK Stock Check · EOSS DISCOUNT · disc.js · v1.2 · 20 Dec 2026
+ * CK Stock Check · EOSS DISCOUNT · disc.js · v1.3 · 23 Dec 2026
+ * v1.3: "Knit Top" is split into Polo and T-Shirt (women: T-Shirt and Top).
  * v1.2: EOSS list has 3 views: Summary (categories: styles + pcs), Sizes (pcs per size per
  *       category; 0 red, 1–2 amber; tap a size → those styles) and Styles (each row shows its sizes).
  * v1.1: the discount line and the sticker list use the sticker colours
@@ -124,11 +125,19 @@
       hit[key.replace(/\s+/g, '')] = 1;
       ps.forEach(function (p) {
         if (o[p].pcs <= 0) return;
-        rows.push({ st: it.style || key, p: Number(p), pcs: o[p].pcs, sz: o[p].sz, mixed: ps.length > 1, cat: [tc(it.gender), tc(it.cat)].filter(Boolean).join(' · ') || 'Other', d: [tc(it.desc), tc(it.colour)].filter(Boolean).join(' · ') });
+        rows.push({ st: it.style || key, p: Number(p), pcs: o[p].pcs, sz: o[p].sz, mixed: ps.length > 1, cat: [tc(it.gender), kind(it)].filter(Boolean).join(' · ') || 'Other', d: [tc(it.desc), tc(it.colour)].filter(Boolean).join(' · ') });
       });
     });
     var miss = Object.keys(D.s).filter(function (k) { return !hit[k]; }).length;
     return { rows: rows, miss: miss };
+  }
+  // v1.3: polos and T-shirts are separate. HO tags a few polos as T-shirt; its description (POLO or TEE) decides
+  function kind(it) {
+    var g = String(it.gender || '').toUpperCase(), s = String(it.sub || '').toUpperCase(), d = String(it.desc || '').toUpperCase();
+    if (String(it.cat || '').toUpperCase() !== 'KNIT TOP' || !s) return tc(it.cat);
+    if (g === 'WOMEN' && s === 'SWEATSHIRT') s = 'T-SHIRT';
+    if (g === 'MEN' && s === 'T-SHIRT' && /\bPOLO\b/.test(d) && !/\bTEES?\b/.test(d)) s = 'POLO';
+    return s === 'T-SHIRT' ? 'T-Shirt' : tc(s);
   }
   function byCat(rows) {                                               // category → styles, pcs, pcs by discount, pcs by size
     var C = {};
