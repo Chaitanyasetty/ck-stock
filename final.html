@@ -154,7 +154,7 @@ dialog h3{display:flex;align-items:center;gap:10px}dialog h3 svg{width:20px;heig
 <script>
 {
 'use strict';
-/* CK Stock Check, FINAL DESIGN (test page) v2.6, 24 Dec 2026
+/* CK Stock Check, FINAL DESIGN (test page) v2.7, 25 Dec 2026
  * One box: scan or ask. Answers on one continuous page.
  * Uses the same doors as the live app: sync, discList, panLookup, panFind, panOwnList (Apps Script) and istList (Firebase, via fb.js).
  * Transfers and Porter save through fb.js: Practice stays on this phone (practice.js), Real is the team's list. The live app (index.html) does not load this file. Undo: delete final.html. */
@@ -268,10 +268,11 @@ function item(st,z,bc){const it=IDX.styles[String(st).toUpperCase()];if(!it)retu
  let h=nm(it)+(m?`<p class="pr"><b>${rs(m*(100-off)/100)}</b>${off?`<span>${off}% off <s>${rs(m)}</s></span>`:d===-1?'<span>Discount depends on size. Scan the tag.</span>':''}</p>`:'');
  if(sz.length)h+=`<div class="ln">${line(sz.map(s=>s.q),cur.col)}${labels(sz.map(s=>s.z),sz.map(s=>s.q),z)}</div>`;h+=stat(it,sz);
  const miss=out.length?`We don’t have ${esc(out.length>4?out.length+' of the sizes':or(out))}.`:'',me1=z&&(IDX.by[it.style]||[]).length?sz.find(s=>s.z===z)||{q:0}:null;
- let more=true,first1=me1?(me1.q?`Size ${esc(z)}: ${pc(me1.q)} here.`:`Size ${esc(z)} isn’t in our stock.`):'',then='';
- if(!tot)then='Nothing is left to sell here.';else if(it.status==='Full Set'||(!out.length&&STAT[it.status]!=null)){then=it.status==='Full Set'?'Keep it on display.':`We have every size, but only ${pc(tot)}.`;more=false}
- else if(it.status==='Cut Piece')then='Move it to the size rail.';else then=miss||pc(tot)+' here.';
- h+=first1?p1(first1)+sub(then):p1(then);
+ /* the total is always said here, scanned or typed */
+ const one=sz.length<2;let more=true,first1=me1?(me1.q?`Size ${esc(z)}: ${pc(me1.q)} here${one?'':`, ${tot} in total`}.`:`Size ${esc(z)} isn’t in our stock${tot?`. ${pc(tot)} in total`:''}.`):tot?`${pc(tot)}${one?' here':' in total'}.`:'',then='';
+ if(!tot)then='Nothing is left to sell here.';else if(it.status==='Full Set'||(!out.length&&STAT[it.status]!=null)){then=it.status==='Full Set'?'Keep it on display.':'We have every size, but too few pieces.';more=false}
+ else if(it.status==='Cut Piece')then='Move it to the size rail.';else then=miss;
+ h+=first1?p1(first1)+(then?sub(then):''):p1(then);
  if(more&&sz.length)h+=`<div data-pan="${esc(it.style)}" data-sz="${esc(z||'')}" data-out="${esc(JSON.stringify(out))}"><p class="sub">Checking other stores${out.length?' for '+esc(out.length>3?out.length+' sizes':and(out)):''}…</p></div>`;else h+=btn([['See other stores','wide'],['Send ours','give',JSON.stringify([it.style,z||''])]]);
  return arrived(it.style,z,bc,m)+h+holdNote(it.style)+details(it,bc)}
 const and=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
