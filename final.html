@@ -139,6 +139,8 @@ dialog h3{display:flex;align-items:center;gap:10px}dialog h3 svg{width:20px;heig
 .wst i{background:var(--ink)}.hit .spt{display:flex;align-items:center;gap:14px}.spt .cm svg{color:var(--ink)}.chk svg{width:26px;height:26px;color:var(--soft)}.chk[aria-checked=true] svg{color:var(--ink)}.chk[aria-checked=true] span{color:var(--soft)}.vp{display:block;width:100%;max-height:46dvh;object-fit:cover;border-radius:22px;margin-bottom:18px;background:var(--fill)}.dp+.sub{margin-top:12px}
 /* v2.8 Ask looks like the button it is. It is the main step, so the button under the list steps back */
 .hit em.askb{min-height:36px;display:flex;align-items:center;padding:0 16px;border-radius:18px;background:var(--fill);color:var(--ink);font-weight:500}.hit em.askb.on{background:var(--ink);color:var(--bg)}
+/* v2.9 one black button in a group: the first store that can be asked. The others are grey, and all can still be tapped */
+.hit:has(.askb.on)~.hit em.askb.on{background:var(--fill);color:var(--ink)}
 .rows:has(.askb.on)~.go:not(.q2)>:first-child{background:var(--fill);color:var(--ink)}
 </style>
 </head>
@@ -157,7 +159,7 @@ dialog h3{display:flex;align-items:center;gap:10px}dialog h3 svg{width:20px;heig
 <script>
 {
 'use strict';
-/* CK Stock Check, FINAL DESIGN (test page) v2.8, 26 Dec 2026
+/* CK Stock Check, FINAL DESIGN (test page) v2.9, 26 Dec 2026
  * One box: scan or ask. Answers on one continuous page.
  * Uses the same doors as the live app: sync, discList, panLookup, panFind, panOwnList (Apps Script) and istList (Firebase, via fb.js).
  * Transfers and Porter save through fb.js: Practice stays on this phone (practice.js), Real is the team's list. The live app (index.html) does not load this file. Undo: delete final.html. */
