@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex,nofollow">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Stock Check new">
+<meta name="apple-mobile-web-app-title" content="Stock Check">
 <link rel="apple-touch-icon" sizes="180x180" href="light-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="light-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="light-512.png">
@@ -19,7 +19,7 @@ window.__size=function(){var z=g('sc_text'),px={s:15,m:16,l:18.5}[z];if(!px){px=
 __look();__size();Q.addEventListener?Q.addEventListener('change',__look):Q.addListener(__look);addEventListener('pageshow',function(){__look();__size()});document.addEventListener('visibilitychange',function(){if(!document.hidden){__look();__size()}})})();
 </script>
 <meta name="darkreader-lock">
-<title>Stock Check, new design (test)</title>
+<title>Stock Check</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&display=swap">
 <style>
 :root{color-scheme:light;--bg:#fff;--ink:#111213;--soft:#63676c;--fill:#f2f2f1;--line:#e4e4e2;--red:#bf2a3d;--ease:cubic-bezier(.2,.8,.2,1);
@@ -159,7 +159,7 @@ dialog h3{display:flex;align-items:center;gap:10px}dialog h3 svg{width:20px;heig
 <script>
 {
 'use strict';
-/* CK Stock Check, FINAL DESIGN (test page) v2.9, 26 Dec 2026
+/* CK Stock Check, v3.0, launch, 28 Dec 2026
  * One box: scan or ask. Answers on one continuous page.
  * Uses the same doors as the live app: sync, discList, panLookup, panFind, panOwnList (Apps Script) and istList (Firebase, via fb.js).
  * Transfers and Porter save through fb.js: Practice stays on this phone (practice.js), Real is the team's list. The live app (index.html) does not load this file. Undo: delete final.html. */
@@ -315,7 +315,8 @@ const ago=ms=>{const m=Math.max(0,Math.round((Date.now()-ms)/6e4));return m<60?m
 /* ================= transfers and Porter =================
  * Same saving rules as the live app (fb.js) and the same notes as the live Porter tab (trips.js), so both show the same records.
  * Practice: the records stay on this phone (practice.js). Real: the team's own list. */
-const REAL=ls('sc_mode')==='real',me=()=>ls('ck_ist_me'),nk=s=>low(s).replace(/[^a-z0-9]/g,''),clk=ms=>new Date(ms).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}),at=ms=>new Date(ms).toDateString()===new Date().toDateString()?clk(ms):new Date(ms).getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][new Date(ms).getMonth()];
+/* since the launch every phone starts on the team's own list; Practice only if someone picks it in Settings */
+const REAL=ls('sc_mode')!=='practice',me=()=>ls('ck_ist_me'),nk=s=>low(s).replace(/[^a-z0-9]/g,''),clk=ms=>new Date(ms).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}),at=ms=>new Date(ms).toDateString()===new Date().toDateString()?clk(ms):new Date(ms).getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][new Date(ms).getMonth()];
 const rname=n=>store(n).replace(/ (Jeans|Underwear)$/,m=>/^CK[JU]/i.test(n)?' ·'+m:m),or=a=>and(a).replace(/ and (?=[^ ]*$)/,' or '),first=n=>String(n||'').split(' ')[0];
 let SET=null,FB=null,NO={},NOREF=null,FORM={},fn_=0,TAKE=null,UN={};
 function addJs(src,text){return new Promise((ok,no)=>{const s=document.createElement('script');if(text!=null){s.textContent=text;document.body.append(s);return ok()}s.src=src;s.onload=ok;s.onerror=()=>no(new Error('Transfers did not load'));document.body.append(s)})}
@@ -948,7 +949,7 @@ function home(calm){seq++;cur=null;picked=0;setPlace(0);const n=Object.values(ID
 function counts(){nowPaint();vmCount();if(!IST||!$('hw'))return;const g=groups(),u=g.filter(x=>x.urgent).length,e=g.length-u;setT($('hw'),[u?u+' waiting':'',e?e+' this evening':''].filter(Boolean).join(', ')||'Nothing to book');$('hw').className=u?'hot':'';const mv=moving().length;setT($('hc'),opens().length+' open'+(mv?', '+mv+' moving':''))}
 setInterval(()=>{if(!document.hidden&&IST&&IDX){flow.querySelectorAll('.tw').forEach(head);nowPaint();counts()}},30000);
 window.addEventListener('ck-ist-live',()=>ist().then(live1,()=>{}));
-function askPin(m){if(C.on)shut();flow.innerHTML=`<div class="home"><div><h1>Enter the store PIN.</h1>${m?`<p class="sub warn">${esc(m)}</p>`:''}<form id="pinf"><input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" aria-label="Store PIN"><button>Open</button></form><p class="fine" style="margin:14px 0">Test page for the new Stock Check. It uses your real stock.</p></div></div>`;$('f').hidden=true;$('f').style.display='none';$('pinf').onsubmit=async e=>{e.preventDefault();pin=$('pin').value.trim();if(!pin)return;e.target.querySelector('button').textContent='Opening';try{await sync();ls('sc_pin',pin);open()}catch(x){askPin(x.pin?x.message:'Couldn’t reach the stock sheet. Try again.')}}}
+function askPin(m){if(C.on)shut();flow.innerHTML=`<div class="home"><div><h1>Enter the store PIN.</h1>${m?`<p class="sub warn">${esc(m)}</p>`:''}<form id="pinf"><input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" aria-label="Store PIN"><button>Open</button></form><p class="fine" style="margin:14px 0">Only for the CK Sarath City team.</p></div></div>`;$('f').hidden=true;$('f').style.display='none';$('pinf').onsubmit=async e=>{e.preventDefault();pin=$('pin').value.trim();if(!pin)return;e.target.querySelector('button').textContent='Opening';try{await sync();ls('sc_pin',pin);open()}catch(x){askPin(x.pin?x.message:'Couldn’t reach the stock sheet. Try again.')}}}
 function open(){$('f').hidden=false;$('f').style.display='';home();if(C.on)lift();if(!('BarcodeDetector'in window))setTimeout(()=>zx().catch(()=>{}),250);setTimeout(()=>{own().catch(()=>{});zx().catch(()=>{});flush();pump()},2500)}
 
 /* ---------- camera: reads the tag by itself */
@@ -1001,7 +1002,7 @@ $('mode').textContent=REAL?'':'Practice';$('mode').hidden=REAL;
 $('place').onclick=()=>sheet('place');$('mode').onclick=()=>{sheet('set');if(!LEAD&&IDX)leads().then(()=>$('dl').open&&FACE==='set'&&sheet(),()=>{})};$('new').onclick=()=>{if(C.on)shut();if(IDX&&$('f').style.display!=='none')home()};inp.oninput=face;cam.querySelector('button').onclick=shut;
 $('dl').onclick=e=>{const d=$('dl'),q=k=>e.target.closest('[data-'+k+']');if(e.target===d)return d.close();let x;
  if(x=q('c')){const c=x.dataset.c;d.close();return say(c==='code'?'My code':'Backup',c==='code'?codeCard:bkCard)}if(x=q('g')){if(x.dataset.g==='set'&&!LEAD&&IDX)leads().then(()=>d.open&&FACE==='set'&&sheet(),()=>{});return sheet(x.dataset.g)}if(x=q('n')){ls('ck_ist_me',x.dataset.n);return sheet()}if(x=q('l')){ls('sc_look',x.dataset.l);__look();return sheet()}if(x=q('t')){ls('sc_text',x.dataset.t||null);__size();return sheet()}if(x=q('b')){ls('sc_touch',x.dataset.b||null);bzSet();fxBuzz(10);return sheet()}if(x=q('s')){ls('sc_sound',x.dataset.s||null);sheet();if(SND()){fxWake();setTimeout(()=>fxTune([1,1,1,1,1],0,1),60)}return}
- if(x=q('m')){if(REAL!==!!x.dataset.m){ls('sc_mode',x.dataset.m||null);location.reload()}return}
+ if(x=q('m')){if(REAL!==!!x.dataset.m){ls('sc_mode',x.dataset.m||'practice');location.reload()}return}
  if((x=q('p'))&&IDX){picked=+x.dataset.p;setPlace(picked);if(cur){const c=cur;say(P[place],()=>place?wide(c.it.style,c.z,place):item(c.it.style,c.z))}d.close()}};
 /* the sheet follows the finger, and leaves the way it came */
 {const d=$('dl'),shutNow=d.close.bind(d);let y0=0,dy=0,t0=0,on=0;d.close=()=>{if(!d.open||d.classList.contains('bye'))return;const a=move(d,[{transform:`translateY(${dy}px)`},{transform:'translateY(100%)'}],{duration:240,easing:'cubic-bezier(.4,0,.8,.6)',fill:'forwards'});if(!a)return shutNow();d.classList.add('bye');const end=()=>{if(!d.classList.contains('bye'))return;shutNow();d.classList.remove('bye');d.style.transform='';a.cancel();dy=0};a.onfinish=end;setTimeout(end,400)};
