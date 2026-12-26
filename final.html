@@ -162,7 +162,7 @@ dialog h3{display:flex;align-items:center;gap:10px}dialog h3 svg{width:20px;heig
 <script>
 {
 'use strict';
-/* CK Stock Check, v3.1, launch, 28 Dec 2026
+/* CK Stock Check, v3.3, launch, 28 Dec 2026
  * One box: scan or ask. Answers on one continuous page.
  * Uses the same doors as the live app: sync, discList, panLookup, panFind, panOwnList (Apps Script) and istList (Firebase, via fb.js).
  * Transfers and Porter save through fb.js: Practice stays on this phone (practice.js), Real is the team's list. The live app (index.html) does not load this file. Undo: delete final.html. */
@@ -236,7 +236,7 @@ async function call1(fn,args){if(!OK_FN[fn])throw new Error('This page can’t d
 const ask=async(fn,...a)=>(await call1(fn,[pin,...a])).result;
 async function keep(k,v){try{const c=await caches.open('sc-final-v1');if(v===undefined){const r=await c.match('/sc/'+k);return r?r.text():''}await c.put('/sc/'+k,new Response(v))}catch(e){return ''}}
 function useIdx(t){const x=JSON.parse(t);x.alias={};x.by={};for(const k in x.styles)x.alias[key(k)]=k;x.skus.forEach(s=>(x.by[s[0]]=x.by[s[0]]||[]).push(s));IDX=x}
-async function sync(){const r=await ask('sync',IDX?IDX.version:'');if(!r||!r.ok){const e=new Error((r&&r.message)||'Wrong PIN.');e.pin=1;throw e}checked=Date.now();if(r.data){useIdx(r.data);keep('idx',r.data)}
+async function sync(){const r=await ask('sync',IDX?IDX.version:'');if(!r||!r.ok){const e=new Error((r&&r.message)||'Wrong PIN.');e.pin=1;throw e}checked=Date.now();if(r.data){useIdx(r.data);await keep('idx',r.data)}setTimeout(()=>shelfNow(),3000);
  discNow().catch(()=>{})}
 async function discNow(){const d=await ask('discList',DISC&&DISC.version||'');if(!d||!d.ok)throw new Error('discount list');if(d.data){DISC=d.data;keep('disc',JSON.stringify(DISC));const h=flow.querySelector('.home');if(h&&IDX&&$('hw'))home()}return DISC}
 async function pan(style){const k=key(style),c=PAN[k];if(c&&Date.now()-c.at<6e5)return c.r;const r=await ask('panLookup',style);if(r&&r.ok)PAN[k]={at:Date.now(),r};return r}
@@ -325,8 +325,12 @@ const REAL=!(ses('sc_mode')==='practice'&&!!ls('sc_ph')),me=()=>ls('ck_ist_me'),
 const rname=n=>store(n).replace(/ (Jeans|Underwear)$/,m=>/^CK[JU]/i.test(n)?' ·'+m:m),or=a=>and(a).replace(/ and (?=[^ ]*$)/,' or '),first=n=>String(n||'').split(' ')[0];
 let SET=null,FB=null,NO={},NOREF=null,FORM={},fn_=0,TAKE=null,UN={};
 function addJs(src,text){return new Promise((ok,no)=>{const s=document.createElement('script');if(text!=null){s.textContent=text;document.body.append(s);return ok()}s.src=src;s.onload=ok;s.onerror=()=>no(new Error('Transfers did not load'));document.body.append(s)})}
+/* the database is opened once, by itself: the three files come side by side, and nothing here waits for the Google Sheet */
+let UP=null;function fbUp(){return UP||(UP=(async()=>{if(!window.firebase||!firebase.firestore)await Promise.all(['app','auth','firestore'].map(n=>new Promise((ok,no)=>{const e=document.createElement('script');e.src='https://www.gstatic.com/firebasejs/10.12.2/firebase-'+n+'-compat.js';e.async=false;e.onload=ok;e.onerror=()=>no(new Error('Firebase did not load'));document.head.append(e)})));
+  if(!firebase.apps.length){firebase.initializeApp({apiKey:'AIzaSyAEFskZVGDVD09eBlRPe0dCwYd1IV3O0Q4',authDomain:'ck-store-os.firebaseapp.com',projectId:'ck-store-os',storageBucket:'ck-store-os.firebasestorage.app',messagingSenderId:'106833858144',appId:'1:106833858144:web:b12fca5153da4920353d05'});try{firebase.firestore().enablePersistence({synchronizeTabs:true}).catch(()=>{})}catch(e){}}
+  await new Promise((ok,no)=>{const off=firebase.auth().onAuthStateChanged(u=>{off();if(u)ok();else firebase.auth().signInAnonymously().then(ok,no)},no)})})().catch(e=>{UP=null;throw e}));}
 function door(){if(!FB)FB=(async()=>{window.__ckLive={apps:call1,call:call1,fb:true};const got=new Promise(ok=>window.__ckFbReg=ok);
-  if(REAL)await addJs('fb.js?v=1');else{await addJs('practice.js?v=1');const r=await fetch('fb.js?v=1');if(!r.ok)throw new Error('Transfers did not load');await addJs('',(await r.text()).replace('function script(src) {','function script(src) { return Promise.resolve();'))}return got})().catch(e=>{FB=null;throw e});return FB}
+  if(REAL)await fbUp();else await addJs('practice.js?v=1');{const r=await fetch('fb.js?v=1');if(!r.ok)throw new Error('Transfers did not load');await addJs('',(await r.text()).replace('function script(src) {','function script(src) { return Promise.resolve();'))}return got})().catch(e=>{FB=null;throw e});return FB}
 async function ist(){const r=(await(await door()).run('istList',[pin])).result;if(!r||!r.ok)throw new Error((r&&r.error)||'No answer');IST=r.tickets||[];SET=r;for(const id in JUST){if(Date.now()-JUST[id].at>6e3)delete JUST[id];else IST=IST.filter(t=>t.id!==id).concat(JUST[id].t)}watchNo();vmWatch();return IST}
 /* what this phone just saved wins for 6 seconds, until the database sends it back */
 const JUST={},justSaved=t=>{JUST[t.id]={at:Date.now(),t};IST=(IST||[]).filter(x=>x.id!==t.id).concat(t)};
@@ -676,7 +680,7 @@ const moved=t=>!!t&&(lv(t).some(p=>p.state==='DONE')||usLeg(t).s>0),day2=()=>{co
 const whoDid=(L,t)=>me()+(L&&nk(L)!==nk(me())?', approved by '+L:'')+(t?', '+day2():'');
 const leadRef=()=>{const k=ls('ck_fb_key');if(!k||!window.firebase)throw new Error('no key');return firebase.firestore().collection('stores').doc('101087').collection('k').doc(k).collection('meta').doc('lead')};
 const soon=(p,ms)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(new Error('slow')),ms))]);
-async function leads(){await ist();const x=await soon(leadRef().get(),7000);LEAD=(x.exists&&x.data())||{};return LEAD}
+async function leads(){await(REAL?fbUp():ist());const x=await soon(leadRef().get(),7000);LEAD=(x.exists&&x.data())||{};return LEAD}
 async function mix(code,salt){const e=new TextEncoder(),k=await crypto.subtle.importKey('raw',e.encode(code),'PBKDF2',false,['deriveBits']),b=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:e.encode('ck'+salt),iterations:150000},k,256);return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function seal(name,code){const a=[...crypto.getRandomValues(new Uint8Array(12))].map(x=>x.toString(16).padStart(2,'0')).join('');return {n:name,s:a,h:await mix(code,a),at:Date.now()}}
 const fits=async(x,code)=>!!(x&&x.h)&&await mix(code,x.s)===x.h;
@@ -955,7 +959,7 @@ function home(calm){seq++;cur=null;picked=0;setPlace(0);const n=Object.values(ID
 function counts(){nowPaint();vmCount();if(!IST||!$('hw'))return;const g=groups(),u=g.filter(x=>x.urgent).length,e=g.length-u;setT($('hw'),[u?u+' waiting':'',e?e+' this evening':''].filter(Boolean).join(', ')||'Nothing to book');$('hw').className=u?'hot':'';const mv=moving().length;setT($('hc'),opens().length+' open'+(mv?', '+mv+' moving':''))}
 setInterval(()=>{if(!document.hidden&&IST&&IDX){flow.querySelectorAll('.tw').forEach(head);nowPaint();counts()}},30000);
 window.addEventListener('ck-ist-live',()=>ist().then(live1,()=>{}));
-function askPin(m){if(C.on)shut();flow.innerHTML=`<div class="home"><div><h1>Enter the store PIN.</h1>${m?`<p class="sub warn">${esc(m)}</p>`:''}<form id="pinf"><input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" aria-label="Store PIN"><button>Open</button></form><p class="fine" style="margin:14px 0">Only for the CK Sarath City team.</p></div></div>`;$('f').hidden=true;$('f').style.display='none';$('pinf').onsubmit=async e=>{e.preventDefault();pin=$('pin').value.trim();if(!pin)return;e.target.querySelector('button').textContent='Opening';try{ls('ck_fb_key',null);const r=(await call1('fbKey',[pin])).result;if(!r||!r.ok){pin='';return askPin((r&&r.message)||'Wrong PIN.')}ls('ck_fb_key',r.key);ls('sc_pin',pin);enter()}catch(x){askPin('Couldn’t reach the store. Try again.')}}}
+function askPin(m){if(C.on)shut();flow.innerHTML=`<div class="home"><div><h1>Enter the store PIN.</h1>${m?`<p class="sub warn">${esc(m)}</p>`:''}<form id="pinf"><input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" aria-label="Store PIN"><button>Open</button></form><p class="fine" style="margin:14px 0">Only for the CK Sarath City team.</p></div></div>`;$('f').hidden=true;$('f').style.display='none';if(REAL)fbUp().catch(()=>{});$('pinf').onsubmit=async e=>{e.preventDefault();pin=$('pin').value.trim();if(!pin)return;e.target.querySelector('button').textContent='Opening';ls('ck_fb_key',null);ls('sc_pin',null);gate()}}
 function open(){$('f').hidden=false;$('f').style.display='';home();if(C.on)lift();if(!('BarcodeDetector'in window))setTimeout(()=>zx().catch(()=>{}),250);setTimeout(()=>{own().catch(()=>{});zx().catch(()=>{});flush();pump()},2500)}
 
 /* ---------- camera: reads the tag by itself */
@@ -1055,7 +1059,8 @@ flow.onclick=e=>{const b=e.target.closest('[data-do]');if(!b)return;FROM=b.close
 if('serviceWorker'in navigator)addEventListener('load',()=>navigator.serviceWorker.register('final-sw.js',{scope:'final.html'}).catch(()=>{}));
 async function begin(){warm();flow.innerHTML='<div class="home"><div class="wait"></div></div>';
  try{let t=await keep('idx')||ls('ck_stock_list');if(t)useIdx(t);t=await keep('disc')||ls('ck_disc_v1');if(t)DISC=JSON.parse(t)}catch(e){IDX=null}
- if(!OPEN1)return;const had=!!IDX;if(had)open();try{await sync();if(!OPEN1)return;if(!had)open();else if(flow.querySelector('.home'))home()}catch(e){if(!OPEN1)return;if(e.pin){ls('sc_pin',null);OPEN1=0;askPin(e.message)}else if(!had){OPEN1=0;gate0('net')}}}
+ if(!OPEN1)return;if(!IDX){flow.innerHTML='<div class="home"><div><h1>Getting the stock ready.</h1><p class="sub">Only the first time takes a few seconds.</p><div class="wait" style="margin-top:18px"></div></div></div>';
+  if(!STK&&REAL&&MYID)ahead();if(STK){const g=await STK;STK=null;if(!OPEN1)return;if(g&&g[0])try{useIdx(g[0]);keep('idx',g[0]);if(g[1]){DISC=JSON.parse(g[1]);keep('disc',g[1])}}catch(e){IDX=null}}}const had=!!IDX;if(had)open();try{await sync();if(!OPEN1)return;if(!had)open();else if(flow.querySelector('.home'))home()}catch(e){if(!OPEN1)return;if(e.pin){ls('sc_pin',null);OPEN1=0;askPin(e.message)}else if(!had){OPEN1=0;gate0('net')}}}
 
 /* ---------- one name, one phone, like a Wi-Fi list
  * Each phone has one small record beside the transfers (phones/<its Firebase id>): the name, the kind of phone, a 4-letter code,
@@ -1063,7 +1068,17 @@ async function begin(){warm();flow.innerHTML='<div class="home"><div class="wait
  * The manager's own phones open with the manager's code. A phone that is not allowed gets no stock and no transfers on the screen.
  * An allowed phone opens at once and is checked behind it; without signal it works for 3 days, then it has to check again.
  * This is checked by the app, not yet by the server. */
-let PHS=null,MYID='',PHU=null,OPEN1=0,GS='',TRY1=0;
+let PHS=null,MYID='',PHU=null,OPEN1=0,GS='',TRY1=0,STK=null,ASKG=0,PHOK,PHGO=new Promise(ok=>PHOK=ok);
+/* the names are known before the sheet answers; the sheet's own list replaces them when it comes */
+const crew=()=>{if(SET&&SET.staff)return SET.staff;try{const x=JSON.parse(ls('ck_fb_setup')||'null');if(x&&x.staff&&x.staff.length)return x.staff}catch(e){}return ['Chaitu','Shameena','Poonam','Rohini','Sonam','Ravi','Anjali','Kalyan']};
+/* while a phone waits, its stock list is fetched and held in memory only: nothing is shown or kept until it is allowed */
+const ahead=()=>{if(!STK&&!ls('ck_stock_list'))STK=Promise.all([shelfGet('stock').catch(()=>'').then(t=>t||ask('sync','').then(r=>r&&r.ok&&r.data||'').catch(()=>'')),shelfGet('disc').catch(()=>'').then(t=>t||ask('discList','').then(r=>r&&r.ok&&r.data?JSON.stringify(r.data):'').catch(()=>''))])};
+/* a packed copy of the two lists sits in Firebase, so a new phone doesn't wait for the Google Sheet. The sheet stays the master:
+ * an allowed phone that just checked with the sheet puts the newest list here, and every phone still checks with the sheet behind the screen. */
+const SHV={},shelf=n=>firebase.firestore().collection('stores').doc('101087').collection('k').doc(ls('ck_fb_key')).collection('meta').doc(n);
+async function shelfGet(n){if(!('DecompressionStream'in window))return '';const d=await soon(shelf('list-'+n).get(),8000),x=d.exists&&d.data();if(!x||!x.z)return '';const b=Uint8Array.from(atob(x.z),c=>c.charCodeAt(0)),t=await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text();JSON.parse(t);return t}
+async function shelfPut(n,v,t){if(!REAL||!OPEN1||!v||!t||SHV[n]===v||!('CompressionStream'in window)||!ls('ck_fb_key'))return;SHV[n]=v;try{await fbUp();const d=await soon(shelf('ver-'+n).get(),8000);if(d.exists&&d.data().v===v)return;const u=new Uint8Array(await new Response(new Blob([t]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());let o='';for(let i=0;i<u.length;i+=8192)o+=String.fromCharCode.apply(null,u.subarray(i,i+8192));const z=btoa(o);if(z.length>9e5||!OPEN1)return;await soon(shelf('list-'+n).set({v,z,at:Date.now(),by:me()}),20000);await shelf('ver-'+n).set({v,at:Date.now()})}catch(e){console.error(e);delete SHV[n]}}
+const shelfNow=async()=>{try{if(IDX&&checked)await shelfPut('stock',String(IDX.version||''),await keep('idx')||ls('ck_stock_list'));if(DISC&&DISC.version)await shelfPut('disc',String(DISC.version),JSON.stringify(DISC))}catch(e){}};
 const phCol=()=>firebase.firestore().collection('stores').doc('101087').collection('k').doc(ls('ck_fb_key')).collection('phones');
 const phList=()=>Object.values(PHS||{}).sort((a,b)=>(b.at||0)-(a.at||0)),phOn=x=>phList().find(y=>y.id!==x.id&&y.s==='ok'&&nk(y.n)===nk(x.n)),isM=n=>nk(n)===nk(mgrName());
 const phCode=id=>{let h=7;for(const c of id)h=(h*31+c.charCodeAt(0))>>>0;let o='';for(let i=0;i<4;i++){o+='ACDEFHJKLMNPQRTUVWXY34679'[h%25];h=Math.floor(h/25)+i*977}return o};
@@ -1073,23 +1088,24 @@ const phIcon=()=>!!(navigator.standalone||matchMedia('(display-mode:standalone)'
 const phWhat=x=>`${x.m||'Phone'}${x.i?'':' (browser)'}, ${phCode(x.id)}`;
 async function phPut(x,note1){const o=PHS&&PHS[MYID]||{},d=Object.assign({m:await phKind(),i:phIcon(),seen:Date.now()},x);if(note1)d.h=(o.h||[]).concat({t:Date.now(),x:note1}).slice(-12);return soon(phCol().doc(MYID).set(d,{merge:true}),9000)}
 /* every phone at the door and the manager follow the whole list; an allowed phone follows only itself */
-function phWatch(all){if(PHU)PHU();const got=(m,cache)=>{if(cache&&!m[MYID])return;/* nothing saved on this phone yet: wait for the real answer */PHS=m;judge()};
- const bad=e=>{console.error(e);if(!OPEN1)gate0('net')};
+function phWatch(all){if(PHU)PHU();const got=(m,cache)=>{if(cache&&!m[MYID])return;/* nothing saved on this phone yet: wait for the real answer */PHS=m;PHOK();judge()};
+ const bad=e=>{console.error(e);if(/permission/i.test(e.code+e.message))ls('ck_fb_key',null);if(!OPEN1)gate0('net')};
  PHU=all?phCol().onSnapshot(q=>{const m={};q.forEach(d=>m[d.id]=Object.assign({},d.data(),{id:d.id}));got(m,q.metadata&&q.metadata.fromCache)},bad):phCol().doc(MYID).onSnapshot(d=>got(d.exists?{[MYID]:Object.assign({},d.data(),{id:MYID})}:{},d.metadata&&d.metadata.fromCache),bad);PHU.all=all}
 let seen1=0;
 function judge(){const d=PHS[MYID];
  if(d&&d.s==='ok'){ls('ck_ist_me',d.n);ls('sc_ph',JSON.stringify({n:d.n,t:Date.now()}));if(Date.now()-seen1>6e5){seen1=Date.now();phPut({}).catch(()=>{})}
   if(!OPEN1){OPEN1=1;GS='';begin()}const all=isM(d.n);if(PHU&&!!PHU.all!==all)setTimeout(()=>phWatch(all),0);phPaint1();return}
  if(OPEN1||ls('sc_ph'))phLock();if(PHU&&!PHU.all)return setTimeout(()=>phWatch(true),0);
- const S=(SET&&SET.staff)||[],n=me(),known=S.find(x=>nk(x)===nk(n));
+ if(ASKG&&(!d||d.s!=='off'))return;
+ const S=crew(),n=me(),known=S.find(x=>nk(x)===nk(n));
  if(!d){if(known&&!isM(known)&&GS!=='name')return askIn(known);return gate0(known&&isM(known)?'code':'name')}
  if(d.s==='off'&&!TRY1){TRY1=1;phPut({tries:(d.tries||0)+1}).catch(()=>{})}
- if(d.s!=='off'&&(GS==='name'||GS==='code'))return;gate0(d.s==='off'?'off':isM(d.n)?'code':'ask')}
+ if(d.s!=='off'&&(GS==='name'||GS==='code'))return;if(d.s==='ask'&&!isM(d.n)&&!phOn(d))ahead();gate0(d.s==='off'?'off':isM(d.n)?'code':'ask')}
 /* taken away while it was open: the stock leaves this phone */
-function phLock(){OPEN1=0;ls('sc_ph',null);ses('sc_mode',null);IDX=null;DISC=null;cur=null;if(C.on)shut();const d=$('dl');if(d.open)d.close();HOME=null;seq++;for(const k of ['ck_stock_list','ck_disc_v1','ck_live_page'])ls(k,null);keep('idx','');keep('disc','')}
-async function askIn(n){GS='';if(isM(n))return gate0('code');gate0('wait');const o=PHS[MYID],w=o&&o.s==='off'&&o.why==='no';ls('ck_ist_me',n);try{await phPut(Object.assign({n,at:Date.now(),tries:((o&&o.tries)||0)+1},w?{}:{s:'ask',why:''}),'Asked as '+n)}catch(e){console.error(e);gate0('net')}}
+function phLock(){OPEN1=0;STK=null;ls('sc_ph',null);ses('sc_mode',null);IDX=null;DISC=null;cur=null;if(C.on)shut();const d=$('dl');if(d.open)d.close();HOME=null;seq++;for(const k of ['ck_stock_list','ck_disc_v1','ck_live_page'])ls(k,null);keep('idx','');keep('disc','')}
+async function askIn(n){GS='';if(isM(n))return gate0('code');if(ASKG)return;ASKG=1;gate0('wait');try{await soon(PHGO,20000);const o=PHS[MYID],w=o&&o.s==='off'&&o.why==='no';ls('ck_ist_me',n);await phPut(Object.assign({n,at:Date.now(),tries:((o&&o.tries)||0)+1},w?{}:{s:'ask',why:''}),'Asked as '+n);PHS[MYID]=Object.assign({},PHS[MYID],{id:MYID,n},w?{}:PHS[MYID]&&PHS[MYID].s==='ok'?{}:{s:'ask',why:''});ASKG=0;judge()}catch(e){ASKG=0;console.error(e);gate0('net')}}
 const LAW=()=>`<p class="sub">Stock Check is only for the CK Sarath City team. Don’t share the link, the PIN or your name.</p>`;
-function gate0(k,m){GS=k;if(C.on)shut();$('f').hidden=true;$('f').style.display='none';const d=(PHS&&PHS[MYID])||{},M=esc(mgrName()),n=esc(d.n||me()),on=d.id&&phOn(d),S=(SET&&SET.staff)||[],id=MYID?phCode(MYID):'';
+function gate0(k,m){GS=k;if(C.on)shut();$('f').hidden=true;$('f').style.display='none';const d=(PHS&&PHS[MYID])||{},M=esc(mgrName()),n=esc(d.n||me()),on=d.id&&phOn(d),S=crew(),id=MYID?phCode(MYID):'';
  const rec=`<p class="sub warn">This attempt is recorded. ${M} can see the name, the phone and the time.</p>`,tag1=`<p class="pcode">${id}</p><p class="fine">The code of this phone</p>`;
  const inb=(i,ph)=>`<input id="${i}" class="tx" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="${ph}" aria-label="${ph}">`;
  flow.innerHTML='<div class="home gate"><div>'+({
@@ -1106,14 +1122,14 @@ function gate0(k,m){GS=k;if(C.on)shut();$('f').hidden=true;$('f').style.display=
   try{await leads();if(c2){if(LEAD.mgr&&LEAD.mgr.h)return gate0('code','A code is already set. Type it.');if(c!==c2.value)return gate0('code','The two codes don’t match.');if(c===String(pin))return gate0('code','That’s the store PIN. Choose another one.');const x=await seal(mgrName(),c);if(!await putLead('mgr',x,async o=>!(o.mgr&&o.mgr.h)))return gate0('code','A code is already set. Type it.')}
    else if(!await fits(LEAD.mgr,c)){const w=wrong();phPut({n:mgrName(),at:Date.now(),tries:((PHS[MYID]||{}).tries||0)+1,s:'ask',why:'code'},'Wrong code for '+mgrName()).catch(()=>{});return gate0('code',w)}
    ls(LK,null);GS='';await phPut({n:mgrName(),s:'ok',why:'',ok:Date.now(),at:Date.now()},'Opened with the code')}catch(x){console.error(x);gate0('net')}}}
-async function gate(){gate0('wait');try{await ist();MYID=firebase.auth().currentUser.uid;phWatch(true)}catch(e){console.error(e);if(/wrong pin/i.test(e.message||'')){ls('sc_pin',null);return askPin('Wrong PIN.')}gate0('net')}}
+async function gate(){const k=crew().find(x=>nk(x)===nk(me()));gate0(k?'wait':'name');try{const up=fbUp();if(!ls('ck_fb_key')){const r=await ask('fbKey');if(!r||!r.ok){ls('sc_pin',null);ASKG=0;pin='';return askPin((r&&r.message)||'Wrong PIN.')}ls('ck_fb_key',r.key);ls('sc_pin',pin)}await up;MYID=firebase.auth().currentUser.uid;phWatch(true);setTimeout(()=>ist().then(()=>{if(GS==='name'&&!ASKG)gate0('name')},()=>{}),400)}catch(e){console.error(e);gate0('net')}}
 /* an allowed phone opens first and is checked behind it */
-async function check1(){if(!OPEN1||PHU||!REAL)return;try{await ist();MYID=firebase.auth().currentUser.uid;if(!PHU)phWatch(isMgr())}catch(e){setTimeout(check1,2e4)}}
+async function check1(){if(!OPEN1||PHU||!REAL)return;try{await fbUp();MYID=firebase.auth().currentUser.uid;if(!PHU)phWatch(isMgr())}catch(e){setTimeout(check1,2e4)}}
 function enter(){if(PASS()){OPEN1=1;begin();setTimeout(check1,1200)}else if(REAL)gate();else{ses('sc_mode',null);location.reload()}}
 /* the manager's list */
 const phSum=()=>{const L=phList(),a=L.filter(x=>x.s==='ok').length,w=L.filter(x=>x.s==='ask').length,o=L.filter(x=>x.s==='off').length;return PHS?`${a} allowed${w?`, ${w} waiting`:''}${o?`, ${o} blocked`:''}`:'Who can open the app'};
 const phb=(x,yes,t,on)=>`<button type="button" data-do="${yes?'phyes':'phno'}" data-v="${esc(x.id)}" class="phb${on?' on':''}">${t}</button>`;
-function phBody(){if(!PHS)return p1('Loading the phones.',1);const L=phList(),W=L.filter(x=>x.s==='ask'),O=L.filter(x=>x.s==='off'),K=L.filter(x=>x.s==='ok'),N=[...((SET&&SET.staff)||[])];K.forEach(x=>{if(!N.some(n=>nk(n)===nk(x.n)))N.push(x.n)});
+function phBody(){if(!PHS)return p1('Loading the phones.',1);const L=phList(),W=L.filter(x=>x.s==='ask'),O=L.filter(x=>x.s==='off'),K=L.filter(x=>x.s==='ok'),N=[...crew()];K.forEach(x=>{if(!N.some(n=>nk(n)===nk(x.n)))N.push(x.n)});
  const row=(a,b,c,w)=>`<div class="row ph"><span><b>${a}</b><small>${b}</small>${w?`<small class="warn">${w}</small>`:''}</span>${c?`<div class="phs">${c}</div>`:''}</div>`,tr=x=>x.tries>1?`, tried ${x.tries} times`:'';
  let h=p1(W.length?`${plural(W.length,'phone')} ${W.length===1?'is':'are'} waiting for you.`:`${plural(K.length,'phone')} can open Stock Check.`,1);
  if(W.length)h+=sub('Allow it only if the person shows you the same code.')+'<div class="rows">'+W.map((x,i)=>{const y=phOn(x);return row(esc(x.n)+' <i class="pc">'+phCode(x.id)+'</i>',`${esc(x.m||'Phone')}${x.i?'':', in the browser'}. Asked ${at(x.at)}${tr(x)}`,(isM(x.n)?'':phb(x,1,'Allow',!i))+phb(x,0,'Block'),x.why==='code'?`Typed a wrong code for ${esc(x.n)}.`:y?`${esc(x.n)} already uses ${esc(phWhat(y))}. Allow turns that one off.`:'')}).join('')+'</div>';
