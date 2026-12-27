@@ -2,8 +2,8 @@
  * Keeps the app shell, the barcode reader and the font on the phone, so Stock Check opens with no signal.
  * Stock data is NOT stored here: the app keeps its own stock list on the phone, as before.
  * Calls to the Google backend (PIN, stock sync, Pan-India) always go to the network, never to this cache. */
-var CACHE = 'ck-stock-v2';   // v2 · 19 Dec 2026: Firebase SDK kept on the phone too
-var SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+var CACHE = 'ck-stock-v3';   // v2 · 19 Dec 2026: Firebase SDK kept on the phone too
+var SHELL = ['./', './index.html', './manifest.webmanifest', './light-192.png', './light-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
 });
