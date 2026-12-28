@@ -1,9 +1,11 @@
 /**
- * CK Store OS · SALES door · OsSales.gs · v1.0 · 29 Dec 2026
+ * CK Store OS · SALES door · OsSales.gs · v1.1 · 29 Dec 2026
  * ---------------------------------------------------------------------------
  * NEW file in the CK STOCK CHECK Apps Script project. Put it LAST in the file list. No other file changes.
  *
  * Lets the CK Store OS page (os.html) SHOW five finished tabs: CLOSING, KPI, TARGET, WEEK PLAN, CHAMPS DAILY.
+ * and lets its search use this month's bill lines and the product details (osFind).
+ *   · Only the columns named in OS_LINE and OS_ITEM leave the sheet: no customer, order or remark column.
  *   · Read only. It writes nothing in the sheet, runs no closing and takes no lock, so it can't slow or stop the closing.
  *   · Needs the store PIN and the manager's code. The code is checked here, on Google's side, not on the page.
  *   · Five wrong codes: closed for 10 minutes. An opened page stays open for up to 6 hours.
@@ -16,6 +18,7 @@
 if (typeof API_CALLS !== 'undefined') {
   API_CALLS.osOpen  = function (a) { return osOpen.apply(null, a); };
   API_CALLS.osSales = function (a) { return osSales.apply(null, a); };
+  API_CALLS.osFind  = function (a) { return osFind.apply(null, a); };
 }
 var OS_TABS = { closing: ['CLOSING', 40, 8], kpi: ['KPI', 70, 14], target: ['TARGET', 80, 28], week: ['WEEK PLAN', 60, 14], champs: ['CHAMPS DAILY', 80, 17] };
 
@@ -42,12 +45,15 @@ function osOpen(pin, code) {
 
 /** the five tabs, as they look in the sheet */
 function osSales(pin, pass, haveVersion) {
+  var no = osPass_(pin, pass); if (no) return no;
+  var d = osRead_(), v = osHex_(JSON.stringify(d)).slice(0, 16);
+  return haveVersion === v ? { ok: true, same: true, version: v } : { ok: true, version: v, data: d };
+}
+function osPass_(pin, pass) {
   var no = osPin_(pin); if (no) return no;
   var have = PropertiesService.getScriptProperties().getProperty('OS_SALES_CODE');
   var ok = pass && have && CacheService.getScriptCache().get('os_pass_' + osHex_(String(pass))) === have.split(':')[1];
-  if (!ok) return { ok: false, code: true, error: 'Type your code again.' };
-  var d = osRead_(), v = osHex_(JSON.stringify(d)).slice(0, 16);
-  return haveVersion === v ? { ok: true, same: true, version: v } : { ok: true, version: v, data: d };
+  return ok ? null : { ok: false, code: true, error: 'Type your code again.' };
 }
 function osRead_() {
   var ss = SpreadsheetApp.getActive(), out = {};
@@ -56,6 +62,42 @@ function osRead_() {
     out[k] = sh && sh.getLastRow() ? sh.getRange(1, 1, Math.min(o[1], sh.getLastRow()), Math.min(o[2], sh.getMaxColumns())).getDisplayValues() : [];
   });
   return out;
+}
+
+// ------------------------------------------------------------------ search: bill lines of the month + product details
+var OS_LINE = ['product code', 'variant2 value', 'barcode', 'invoice date', 'invoice no', 'sales transaction type (iv/sr/ir)', 'total sales qty', 'nett invoice value',
+  'invoice discount percentage', 'order business channel name', 'order associate name', 'sales person name', 'product sku desc', 'variant1 value', 'mh4 description',
+  'mh5 description', 'attribute1 value', 'attribute4 value', 'attribute5 value', 'unit mrp'];
+var OS_ITEM = ['product code', 'principal code', 'season code', 'season description', 'mh3 description', 'attribute 1 value', 'attribute 2 value', 'attribute 4 value', 'attribute 5 value'];
+
+function osCols_(tab, row, maxCol, names) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(tab);
+  if (!sh || sh.getLastRow() <= row) return [];
+  var g = sh.getRange(row, 1, sh.getLastRow() - row + 1, maxCol).getValues(), tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone();
+  var head = g[0].map(function (h) { return String(h == null ? '' : h).toLowerCase().replace(/\s+/g, ' ').trim(); });
+  var at = names.map(function (n) { return head.indexOf(n); });
+  if (at[0] < 0) throw new Error(tab + ': the product code column was not found.');
+  return g.slice(1).filter(function (r) { return String(r[at[0]]).trim() !== ''; }).map(function (r) {
+    return at.map(function (j) {
+      var v = j < 0 ? '' : r[j];
+      if (v instanceof Date) return Utilities.formatDate(v, tz, 'dd/MM/yyyy');
+      return typeof v === 'number' ? v : String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+    });
+  });
+}
+function osFind(pin, pass, haveVersion) {
+  var no = osPass_(pin, pass); if (no) return no;
+  var d = osFindRead_(), v = osHex_(JSON.stringify(d)).slice(0, 16);
+  return haveVersion === v ? { ok: true, same: true, version: v } : { ok: true, version: v, data: d };
+}
+function osFindRead_() {
+  var lines = osCols_('Sales & Target Tracker', 101, 74, OS_LINE), items = {}, who = {};
+  osCols_('Master Data', 5, 78, OS_ITEM).forEach(function (r) { if (!items[r[0]]) items[r[0]] = r.slice(1); });
+  var su = SpreadsheetApp.getActive().getSheetByName('SETUP');                  // the name each person bills under
+  if (su) su.getRange(1, 4, 40, 3).getDisplayValues().forEach(function (r, i) {
+    if (i > 1 && r[0] && r[2] && r[0].toUpperCase() !== 'EXCLUDED POS NAMES') r[2].split(',').forEach(function (p) { if (p.trim()) who[p.trim().toUpperCase()] = r[0].trim().toUpperCase(); });
+  });
+  return { lines: lines, items: items, who: who };
 }
 
 /** Run once (and again to change the code). Use the same 4 to 6 digits as your code in Stock Check. */
@@ -76,5 +118,7 @@ function osTest() {
   Logger.log('your code: ' + (PropertiesService.getScriptProperties().getProperty('OS_SALES_CODE') ? 'set ✓' : 'NOT set: run osSetCode'));
   var t = Date.now(), d = osRead_();
   Object.keys(OS_TABS).forEach(function (k) { Logger.log(OS_TABS[k][0] + ': ' + (d[k].length ? d[k].length + ' rows ✓' : 'EMPTY or missing')); });
+  var f = osFindRead_();
+  Logger.log('search: ' + f.lines.length + ' bill lines · ' + Object.keys(f.items).length + ' styles ✓');
   Logger.log('read in ' + (Date.now() - t) / 1000 + ' s');
 }
