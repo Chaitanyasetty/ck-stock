@@ -1,5 +1,5 @@
 /**
- * CK Store OS · SALES door · OsSales.gs · v1.1 · 29 Dec 2026
+ * CK Store OS · SALES door · OsSales.gs · v1.2 · 29 Dec 2026
  * ---------------------------------------------------------------------------
  * NEW file in the CK STOCK CHECK Apps Script project. Put it LAST in the file list. No other file changes.
  *
@@ -40,7 +40,8 @@ function osOpen(pin, code) {
   c.remove('os_wrong');
   var t = Utilities.getUuid() + Utilities.getUuid();
   c.put('os_pass_' + osHex_(t), p[1], 21600);
-  return { ok: true, pass: t };
+  var d = osRead_();                                       // the sales come with the first answer: one trip instead of two
+  return { ok: true, pass: t, version: osHex_(JSON.stringify(d)).slice(0, 16), data: d };
 }
 
 /** the five tabs, as they look in the sheet */
