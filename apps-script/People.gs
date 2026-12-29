@@ -1,5 +1,5 @@
 /**
- * CK Store OS · PEOPLE door · People.gs · v1.0 · 29 Dec 2026
+ * CK Store OS · PEOPLE door · People.gs · v1.1 · 29 Dec 2026
  * ---------------------------------------------------------------------------
  * Goes in its OWN private Google Sheet (not STORE OS, not Stock Check). Never share that Sheet with anyone, the store account included.
  *
@@ -7,6 +7,7 @@
  *   NUMBERS         each person's month: target, sale, bills, UPT, ATV (from the KPI tab, sent by the page)
  *   PEOPLE          who is left out, and the points that are not part of a person's job
  *   BENCHMARK       the store's Benchmark Planning sheet: one row for each person and point, with training date, given by, follow-up dates
+ *   CERTIFICATES, ROUNDS, ROUTINES, ACTIONS, COUNTS, ROSTER   the Manage page: certificates, daily rounds, routines, jobs, counts, shifts
  *   ONE ON ONE      the talk: focus, action, date, the manager's promise, the person's answer
  * Never write here: salary, PAN, bank, health, reasons for leave, family matters.
  *
@@ -20,9 +21,15 @@ var PP_TABS = {
   num:  ['NUMBERS', ['id', 'month', 'name', 'upto', 'pace', 'target', 'sales', 'bills', 'upt', 'atv', 'days', 'storeupt', 'storeatv']],
   role: ['PEOPLE', ['id', 'type', 'skip']],
   bench: ['BENCHMARK', ['id', 'name', 'agenda', 'point', 'trained', 'by', 'follow']],
-  talk: ['ONE ON ONE', ['id', 'month', 'name', 'date', 'said', 'focus', 'action', 'by', 'promise', 'answer', 'done']]
+  talk: ['ONE ON ONE', ['id', 'month', 'name', 'date', 'said', 'focus', 'action', 'by', 'promise', 'answer', 'done']],
+  cert: ['CERTIFICATES', ['id', 'month', 'name', 'strength', 'words', 'signed', 'date']],
+  round: ['ROUNDS', ['id', 'date', 'round', 'missed']],
+  tick: ['ROUTINES', ['id', 'period', 'task', 'date']],
+  todo: ['ACTIONS', ['id', 'text', 'owner', 'by', 'src', 'made', 'done']],
+  count: ['COUNTS', ['id', 'date', 'kind', 'what', 'a', 'b', 'note']],
+  roster: ['ROSTER', ['id', 'week', 'name', 'shifts']]
 };
-var PP_NUM = { pace: 1, target: 1, sales: 1, bills: 1, upt: 1, atv: 1, days: 1, storeupt: 1, storeatv: 1 };
+var PP_NUM = { pace: 1, target: 1, sales: 1, bills: 1, upt: 1, atv: 1, days: 1, storeupt: 1, storeatv: 1, a: 1, b: 1 };
 var PP_CALLS = { ppOpen: ppOpen, ppAll: ppAll, ppSave: ppSave };
 
 function doGet() { return ContentService.createTextOutput('CK People is on.'); }
