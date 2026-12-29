@@ -5,9 +5,8 @@
  *
  * Keeps the scorecards and one-on-ones that os.html shows:
  *   NUMBERS         each person's month: target, sale, bills, UPT, ATV (from the KPI tab, sent by the page)
- *   PEOPLE          kind of work: floor, stock, new, out
- *   WATCHED         one row for each customer the manager watched, five steps, 1 to 5
- *   RESPONSIBILITY  category or duty, grooming, store standards, 1 to 5
+ *   PEOPLE          who is left out, and the points that are not part of a person's job
+ *   BENCHMARK       the store's Benchmark Planning sheet: one row for each person and point, with training date, given by, follow-up dates
  *   ONE ON ONE      the talk: focus, action, date, the manager's promise, the person's answer
  * Never write here: salary, PAN, bank, health, reasons for leave, family matters.
  *
@@ -19,13 +18,12 @@
  */
 var PP_TABS = {
   num:  ['NUMBERS', ['id', 'month', 'name', 'upto', 'pace', 'target', 'sales', 'bills', 'upt', 'atv', 'days', 'storeupt', 'storeatv']],
-  role: ['PEOPLE', ['id', 'type']],
-  seen: ['WATCHED', ['id', 'month', 'name', 'date', 's1', 's2', 's3', 's4', 's5', 'note']],
-  duty: ['RESPONSIBILITY', ['id', 'month', 'name', 'own', 'groom', 'std']],
+  role: ['PEOPLE', ['id', 'type', 'skip']],
+  bench: ['BENCHMARK', ['id', 'name', 'agenda', 'point', 'trained', 'by', 'follow']],
   talk: ['ONE ON ONE', ['id', 'month', 'name', 'date', 'said', 'focus', 'action', 'by', 'promise', 'answer', 'done']]
 };
-var PP_NUM = { pace: 1, target: 1, sales: 1, bills: 1, upt: 1, atv: 1, days: 1, storeupt: 1, storeatv: 1, s1: 1, s2: 1, s3: 1, s4: 1, s5: 1, own: 1, groom: 1, std: 1 };
-var PP_CALLS = { ppOpen: ppOpen, ppAll: ppAll, ppSave: ppSave, ppDrop: ppDrop };
+var PP_NUM = { pace: 1, target: 1, sales: 1, bills: 1, upt: 1, atv: 1, days: 1, storeupt: 1, storeatv: 1 };
+var PP_CALLS = { ppOpen: ppOpen, ppAll: ppAll, ppSave: ppSave };
 
 function doGet() { return ContentService.createTextOutput('CK People is on.'); }
 function doPost(e) {
@@ -112,16 +110,6 @@ function ppSave(pass, k, rows) {
     return { ok: true };
   });
 }
-/** Only a watched customer can be removed from the page. */
-function ppDrop(pass, id) {
-  var no = ppNo_(pass); if (no) return no;
-  return ppLocked_(function () {
-    var sh = ppTab_('seen'), n = sh.getLastRow() - 1;
-    if (n > 0) { var v = sh.getRange(2, 1, n, 1).getValues(); for (var i = n - 1; i >= 0; i--) if (String(v[i][0]) === String(id)) sh.deleteRow(i + 2); }
-    return { ok: true };
-  });
-}
-
 /** Run once, and again to change the code. The question opens in the Sheet. */
 function setupPeople() {
   var ui = SpreadsheetApp.getUi(), r = ui.prompt('CK People', 'Choose a code of 6 to 8 digits. Not the store PIN, and not your Stock Check code:', ui.ButtonSet.OK_CANCEL);
