@@ -24,6 +24,10 @@ self.addEventListener('fetch', function (e) {
     e.respondWith(got(r).then(function (m) { return m || fetch(r).then(function (res) { e.waitUntil(put(r, res)); return res; }); }));
     return;
   }
+  if (u.origin === self.location.origin && /\/fb\.js$/.test(u.pathname) && u.search === '?v=2') {   // the page names the version it needs, so the phone's copy is right: no wait. RAISE v in final.html and here with every change to fb.js
+    e.respondWith(got(r).then(function (m) { return m || fetch(r).then(function (res) { e.waitUntil(put(r, res)); return res; }); }));
+    return;
+  }
   if (u.origin === self.location.origin && /\.js$/.test(u.pathname)) {   // transfers code: newest first, phone's copy with no signal
     e.respondWith(fetch(r).then(function (res) { e.waitUntil(put(r, res)); return res; }, function (x) { return got(r).then(function (m) { if (m) return m; throw x; }); }));
   }

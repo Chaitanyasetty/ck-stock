@@ -1,5 +1,5 @@
 /*
- * CK Stock Check · FIREBASE layer for IST + Porter · fb.js · v1.0 · 19 Dec 2026
+ * CK Stock Check · FIREBASE layer for IST + Porter · fb.js · v1.1 · 31 Dec 2026
  * ---------------------------------------------------------------------------
  * ON for every phone by default since v1.6 (one phone off: ?fb=0, back on: ?fb=1).
  * With it ON, the IST calls below are answered by Firebase (project ck-store-os, Mumbai) instead of the sheet:
@@ -108,10 +108,17 @@
     CT = setTimeout(function () { try { window.dispatchEvent(new Event('ck-ist-live')); } catch (e) {} }, 60);
   }
 
+  /* v1.1 · 31 Dec 2026: quick(). The same rules run on this phone's own copy first, so the answer shows at once; run() then saves it for real.
+   * HOLD = tickets changed here and not yet back from the database. LAST = what the database really saved. */
+  var HOLD = {}, LAST = {}, TRY = false, RAW = false;
   /** every ticket in memory (open + recent), newest version of each */
   function all() {
     var o = {}, k;
     [M.recent, M.open].forEach(function (m) { for (k in m) if (!o[k] || (m[k].touched || 0) >= (o[k].touched || 0)) o[k] = m[k]; });
+    if (!RAW) for (k in HOLD) {                         // a change this phone just made is shown at once, until the database sends it back
+      var h = HOLD[k];
+      if (h.done && ((o[k] && (o[k].touched || 0) >= h.at) || Date.now() - h.done > 15000)) delete HOLD[k]; else o[k] = h.t;
+    }
     return Object.keys(o).map(function (id) { return o[id]; });
   }
   function shown() {                                      // same rule as Ist.gs istList: open, or opened / closed in the last 7 days
@@ -206,6 +213,7 @@
   function write(ref, t) { t.touched = Date.now(); return clone(t); }
   /** a NEW ticket: next number from the counter + the ticket, in one go. build(t) adds its pieces (or returns {ok:false}) */
   function txNew(x, build) {
+    if (TRY) return null;                               // a new number can only come from the database
     var cref = base.collection('meta').doc('counter');
     return db.runTransaction(function (tx) {
       return tx.get(cref).then(function (c) {
@@ -225,7 +233,15 @@
   function txEdit(id, fn) {
     id = String(id || '').trim();
     if (!id) return Promise.resolve({ ok: false, error: 'Ticket  not found.' });
-    var ref = base.collection('tickets').doc(id);
+    if (TRY) {
+      var m = all().filter(function (y) { return y.id === id; })[0]; if (!m) return null;
+      var c = clone(m); c.pieces = c.pieces || [];
+      var q = fn(c); if (!q || q.ok === false) return null;
+      delete q.write; c.touched = Date.now();
+      HOLD[id] = { t: c, n: ((HOLD[id] && !HOLD[id].done && HOLD[id].n) || 0) + 1 };
+      return q;
+    }
+    var ref = base.collection('tickets').doc(id), wrote = null;
     return db.runTransaction(function (tx) {
       return tx.get(ref).then(function (s) {
         if (!s.exists) return { ok: false, error: 'Ticket ' + id + ' not found.' };
@@ -233,10 +249,10 @@
         var r = fn(t);
         if (!r || r.ok === false) return r || { ok: false, error: 'Not saved.' };
         var w = r.write !== false; delete r.write;
-        if (w) tx.set(ref, write(ref, t));
+        if (w) tx.set(ref, wrote = write(ref, t));
         return r;
       });
-    });
+    }).then(function (r) { if (r && r.ok && wrote) LAST[id] = wrote; return r; });
   }
 
   // ======================================================================== the calls
@@ -357,6 +373,7 @@
       if (t.status !== 'OPEN') return { ok: false, error: 'Only open tickets can be changed.' };
       var p = t.pieces.filter(function (q) { return String(q.n) === String(x.n) && q.state !== 'CANCELLED'; })[0];
       if (!p) return { ok: false, error: 'Piece not found.' };
+      if (x.is && x.is !== p.style + '|' + p.size) return { ok: false, error: 'That transfer has changed. Open it and look again.' };
       p.state = 'CANCELLED';
       note_(t, 'piece ' + p.n + ' (' + p.dir + ' ' + p.style + ' ' + p.size + ') removed by ' + (name_(x.by) || '?'));
       refresh_(t);
@@ -422,12 +439,12 @@
   /** → Promise of { ok:true, result } (the same envelope as the Apps Script door).
    *  A refused save (wrong bill no., duplicate …) resolves with result.ok === false.
    *  No signal rejects, so the IST queue keeps it on the phone and sends it again later. */
-  function run(fn, args) {
+  function run(fn, args, behind) {                      // behind: this phone already shows it, so its own copy is not a duplicate
     args = args || [];
     var pin = args[0];
     return init(pin).then(function () {
       if (!base) throw new Error('Firebase not ready');
-      return API[fn].apply(null, args);
+      RAW = !!behind; try { return API[fn].apply(null, args); } finally { RAW = false; }
     }).then(function (result) {
       return { ok: true, result: result };
     }, function (e) {
@@ -436,7 +453,30 @@
       throw e;                                          // offline / timeout → retried by the queue
     });
   }
-  var api = { run: run, has: function (fn) { return !!FNS[fn]; }, dirty: function () { if (SU) SU.at = 0; }, state: function () { return { ready: !!base, err: ERR, tickets: all().length }; } };
+  var QUICK = { istRequest: 1, istScan: 1, istBill: 1, istDrop: 1, istInfo: 1, istCancel: 1 };
+  /** → the answer now, from this phone's own copy, or null when it has to come from the database (a new transfer, a refusal, not loaded yet) */
+  function quick(fn, args) {
+    if (!base || !SU || !GOT.open || !GOT.recent || ERR || !QUICK[fn]) return null;
+    var x = args[1]; if (!(fn === 'istCancel' ? x : x && x.id)) return null;
+    TRY = true; var r = null; try { r = API[fn].apply(null, args); } catch (e) { r = null; } finally { TRY = false; }
+    return r && r.ok && !r.then ? r : null;
+  }
+  /** the real save has answered. Refused: the database's own version shows again */
+  function settle(id, ok) {
+    var h = HOLD[id]; if (!h) return;
+    if (!ok) delete HOLD[id];
+    else if (--h.n <= 0) { if (LAST[id]) h.t = LAST[id]; h.at = h.t.touched || 0; h.done = Date.now(); setTimeout(changed, 15500); }
+    changed();
+  }
+  /** what the database has, without this phone's unsent changes */
+  function raw() { RAW = true; try { return all().map(pub); } finally { RAW = false; } }
+  /** a new connection after the phone slept, then one real answer to prove it works */
+  function again(reconnect) {
+    if (!base) return Promise.reject(new Error('Firebase not ready'));
+    var p = reconnect && db.disableNetwork ? db.disableNetwork().then(function () { return db.enableNetwork(); }, function () { return db.enableNetwork(); }) : Promise.resolve();
+    return p.then(function () { return base.collection('meta').doc('counter').get({ source: 'server' }); });
+  }
+  var api = { quick: quick, settle: settle, raw: raw, again: again, held: function (id) { return !!(HOLD[id] && !HOLD[id].done); }, run: run, has: function (fn) { return !!FNS[fn]; }, dirty: function () { if (SU) SU.at = 0; }, state: function () { return { ready: !!base, err: ERR, tickets: all().length }; } };
   window.__ckFb = api;
   if (window.__ckFbReg) window.__ckFbReg(api);
 })();
