@@ -1,5 +1,5 @@
 /**
- * CK Store OS · SALES door · OsSales.gs · v1.4 · 31 Dec 2026
+ * CK Store OS · SALES door · OsSales.gs · v1.4.1 · 1 Jan 2027
  * ---------------------------------------------------------------------------
  * One file in the CK STOCK CHECK Apps Script project. Keep it LAST in the file list. No other file changes.
  * v1.3: older bills and online orders in the search (osOld). A copy of each month's bill lines is kept in a new tab, OLD BILLS (osKeep).
@@ -201,8 +201,9 @@ function osMonthCopy_(m) {
   return ok ? osMonthRows_(T, osCols_(OS_KEEP, 1, OS_LINE.length, OS_LINE), osOut_()) : null;
 }
 function osMonthRead_() {
-  var sh = SpreadsheetApp.getActive().getSheetByName(OS_MON); if (!sh || sh.getLastRow() < 2) return [];
-  return sh.getRange(2, 1, sh.getLastRow() - 1, OS_MONH.length).getValues().filter(function (r) { return r[0] !== ''; }).map(function (r) { return r.map(function (v) { return typeof v === 'number' ? v : String(v); }); });
+  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(OS_MON); if (!sh || sh.getLastRow() < 2) return [];
+  var tz = ss.getSpreadsheetTimeZone(), txt = function (v, r) { return v && v.getTime ? (r[2] === 'Saved' ? Utilities.formatDate(v, tz, 'd MMM yyyy, h:mm a') : Utilities.formatDate(v, tz, 'd MMM yyyy').toUpperCase()) : String(v); };   // v1.4.1: Sheets turns '31 DEC 2026' into a date by itself; this turns it back
+  return sh.getRange(2, 1, sh.getLastRow() - 1, OS_MONH.length).getValues().filter(function (r) { return r[0] !== ''; }).map(function (r) { return r.map(function (v) { return typeof v === 'number' ? v : txt(v, r); }); });
 }
 function osMonthWrite_(m, rows) {                               // replaces one month, every other month stays as it is
   var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(OS_MON), W = OS_MONH.length, old = osMonthRead_();
@@ -212,6 +213,7 @@ function osMonthWrite_(m, rows) {                               // replaces one 
   if (sh.getMaxRows() < all.length + 1) sh.insertRowsAfter(sh.getMaxRows(), all.length + 101 - sh.getMaxRows());
   var was = sh.getLastRow();
   sh.getRange(1, 1, all.length + 1, 3).setNumberFormat('@'); sh.getRange(1, W, all.length + 1, 1).setNumberFormat('@');
+  sh.getRange(2, 4, all.length, W - 4).setNumberFormats(all.map(function (r) { return r.slice(3, W - 1).map(function (v) { return typeof v === 'number' ? 'General' : '@'; }); }));   // v1.4.1: words stay words and numbers stay numbers, whatever was in the cell before
   sh.getRange(1, 1, 1, W).setValues([OS_MONH]).setFontWeight('bold');
   sh.getRange(2, 1, all.length, W).setValues(all);
   if (was > all.length + 1) sh.getRange(all.length + 2, 1, was - all.length - 1, W).clearContent();
